@@ -18,14 +18,18 @@ A transport carries wire frames; it does not interpret the model interface.
   `receive`.
 - **Loopback:** the in-process backend is always built and is the only backend
   needed for single-process tests.
-- **Byte transports:** `loopback`, `udp`, `tcp`, and `unix` name the byte
-  carriers; the CLI lists the same names and the registry is authoritative at
-  run time. Framing is the only contract this repository defines for them.
-  `unix` is a single-host `AF_UNIX` datagram carrier, not a stream protocol.
-- **Deployment:** a transport endpoint is resolved per instance from the
+- **Byte transports:** `loopback`, `udp`, `tcp`, `unix`, and `zmq` name the
+  byte carriers; the CLI lists the same names and the registry is authoritative
+  at run time. Framing is the only contract this repository defines for them.
+  `unix` is a single-host `AF_UNIX` datagram carrier, not a stream protocol;
+  `zmq` carries one multipart message per frame.
+- **Deployment:** transport configuration comes only from build-time metadata
+  (role, serialization, model-id topic, generated parameter lookup) and the
   model's `parameter` interface (`transport`, `bind_address`, `peer_address`)
-  when initialization mode is exited. The process environment is consulted only
-  when the model declares no parameter interface at all. `queue_depth` and
+  resolved when initialization mode is exited. The process environment is never
+  read. A missing or empty `transport` value for a non-`none` role is an error
+  at `fmi2ExitInitializationMode`, never a loopback default. Endpoints stay out
+  of SSD/SSP; the SSV parameter set supplies runtime values. `queue_depth` and
   `deadline_s` are documented keys in `resources/transport.json` that the C++
   runtime does not consume.
 - **Initialization-only:** the parameter interface is configuration, not state:

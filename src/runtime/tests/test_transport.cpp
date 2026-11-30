@@ -4,6 +4,9 @@
 #include "pyfmi_interop/transport/tcp_transport.hpp"
 #include "pyfmi_interop/transport/udp_transport.hpp"
 #include "pyfmi_interop/transport/unix_transport.hpp"
+#if defined(PYFMI_INTEROP_HAVE_ZMQ)
+#include "pyfmi_interop/transport/zmq_transport.hpp"
+#endif
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -32,6 +35,9 @@ using pyfmi_interop::TransportStats;
 using pyfmi_interop::transport::TcpTransport;
 using pyfmi_interop::transport::UdpTransport;
 using pyfmi_interop::transport::UnixTransport;
+#if defined(PYFMI_INTEROP_HAVE_ZMQ)
+using pyfmi_interop::transport::ZmqTransport;
+#endif
 
 int fail(const char* message) {
     std::cerr << message << '\n';
@@ -115,6 +121,32 @@ bool bind_raw_datagram(const std::string& path) {
     return bound;
 }
 
+#if defined(PYFMI_INTEROP_HAVE_ZMQ)
+std::uint16_t free_tcp_port() {
+    const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (socket < 0) {
+        return 0;
+    }
+    sockaddr_in address {};
+    address.sin_family = AF_INET;
+    address.sin_port = 0;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(socket, reinterpret_cast<const sockaddr*>(&address),
+               sizeof(address)) != 0) {
+        ::close(socket);
+        return 0;
+    }
+    socklen_t length = sizeof(address);
+    if (::getsockname(socket, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
+        ::close(socket);
+        return 0;
+    }
+    const std::uint16_t port = ntohs(address.sin_port);
+    ::close(socket);
+    return port;
+}
+#endif
+
 std::optional<std::vector<std::byte>> receive_retry(Transport& transport) {
     std::optional<std::vector<std::byte>> frame;
     for (int attempt = 0; attempt < 2000 && !frame; ++attempt) {
@@ -138,6 +170,11 @@ int main() {
         std::find(names.begin(), names.end(), "unix") == names.end()) {
         return fail("transport registry names");
     }
+#if defined(PYFMI_INTEROP_HAVE_ZMQ)
+    if (std::find(names.begin(), names.end(), "zmq") == names.end()) {
+        return fail("transport registry names must include zmq");
+    }
+#endif
     try {
         (void)pyfmi_interop::make_transport("does-not-exist");
         return fail("unknown transport must throw");
@@ -348,6 +385,66 @@ int main() {
         } catch (const TransportError&) {
         }
     }
+
+#if defined(PYFMI_INTEROP_HAVE_ZMQ)
+    // ZeroMQ PUB/SUB carries [8-byte model-id topic, unchanged wire frame].
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq free port");
+        }
+        const std::string topic = "0011223344556677";
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport receiver;
+        receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                            "&role=receiver&topic=" + topic);
+        if (receiver.receive()) {
+            return fail("zmq receive before send must be empty");
+        }
+
+        ZmqTransport sender;
+        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic);
+
+        // A fresh SUB joins asynchronously; retry sends until the subscription
+        // handshake lets the frame through.
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            if (!sender.send(to_bytes(expected))) {
+                return fail("zmq send");
+            }
+            received = receiver.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals(received, expected)) {
+            return fail("zmq round trip");
+        }
+        if (sender.stats().frames_sent == 0 ||
+            receiver.stats().frames_received != 1) {
+            return fail("zmq stats");
+        }
+
+        // A receiver subscribed to a different model id must never see it.
+        ZmqTransport other;
+        other.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                         "&role=receiver&topic=8899aabbccddeeff");
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            if (!sender.send(to_bytes(expected))) {
+                return fail("zmq second send");
+            }
+            if (other.receive()) {
+                return fail("zmq different topic must not receive");
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        sender.finalize();
+        receiver.finalize();
+        other.finalize();
+    }
+#endif
 
     return EXIT_SUCCESS;
 }

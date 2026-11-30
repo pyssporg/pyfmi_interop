@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import replace
@@ -8,7 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from pyfmi_interop import native
+from pyfmi_interop import native, wire
 from pyfmi_interop.codegen import generate_model
 from pyfmi_interop.core import BuildConfig
 from pyfmi_interop.ir import (
@@ -205,13 +206,21 @@ def test_runtime_and_model_resources(tmp_path):
 
 
 def test_transport_json_documents_the_parameter_contract(tmp_path):
-    _, destination = package_fixture(tmp_path)
+    model = make_model()
+    model_dir = generate_model(model, tmp_path / "gen")
+    library = tmp_path / "libdemo_model.so"
+    library.write_bytes(b"\x7fELF fake runtime")
+    destination = package_fmu(model_dir, library, tmp_path / "demo.fmu", model=model)
 
     with ZipFile(destination) as archive:
         transport = json.loads(archive.read("resources/transport.json"))
+        packed_model = json.loads(archive.read("resources/model.json"))
 
-    assert transport["default"] == "loopback"
-    assert transport["schemes"] == ["loopback", "udp", "tcp", "unix"]
+    assert transport["configuration"] == "parameter"
+    assert transport["required"] == ["transport"]
+    assert transport["optional"] == ["bind_address", "peer_address"]
+    assert transport["schemes"] == ["loopback", "udp", "tcp", "unix", "zmq"]
+    assert "zmq" in transport["schemes"]
     assert transport["parameter_keys"] == [
         "transport",
         "bind_address",
@@ -219,8 +228,12 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
         "queue_depth",
         "deadline_s",
     ]
-    assert transport["env"] == "PYFMI_INTEROP_TRANSPORT"
-    assert "no parameter interface" in transport["env_fallback"]
+    assert transport["role"] == packed_model["role"]
+    assert re.fullmatch(r"[0-9a-f]{16}", transport["topic"])
+    assert transport["topic"] == wire.model_id(model).hex()
+    assert "env" not in transport
+    assert "env_fallback" not in transport
+    assert "default" not in transport
     assert transport["uri_examples"]
 
 

@@ -7,6 +7,7 @@ stream.
 
 | Date | ID | Decision | Layers | Status | Record |
 |---|---|---|---|---|---|
+| 2026-11-30 | ID-010 | Transport configuration is metadata or a parameter set, never the environment | intent, architecture, implementation | accepted | `ID-010` |
 | 2026-11-22 | ID-009 | Public adapter seam and interop-owned attribute semantics | architecture, implementation | accepted | `ID-009` |
 | 2026-11-22 | ID-008 | One published GUID per adapter artifact | architecture | accepted | `ID-008` |
 | 2026-11-22 | ID-007 | Lower packages are SysML-free | intent, architecture | accepted | `ID-007` |

@@ -76,6 +76,7 @@ __version__ = "0.7.0"
 
 _LAZY_MODULES = {
     "timing": ".timing",
+    "zmq_reference": ".zmq_reference",
 }
 
 __all__ = [
@@ -141,6 +142,7 @@ __all__ = [
     "wire",
     "write_model_json",
     "write_schema",
+    "zmq_reference",
 ]
 
 

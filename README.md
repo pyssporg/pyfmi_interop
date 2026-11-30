@@ -36,7 +36,7 @@ SysML ingestion and the parse-once adapter flow live in `pyfmi_sysml`. The C++
 layer in `src/runtime/` owns the
 `ModelRuntime` interface, the fixed-step realtime scheduler, the wire codec,
 and the types it shares with the Python end; `src/transport/` holds the UDP,
-TCP, and Unix datagram backends.
+TCP, Unix datagram, and ZeroMQ backends.
 
 Each artifact owns one FMI facade: the core emits the interop facade, and the
 adapter takes its FMI interface, headers, and model description from
@@ -45,7 +45,11 @@ adapter takes its FMI interface, headers, and model description from
 ## Install
 
 Requirements: Python 3.11 or newer, CMake 3.21 or newer, a C++17
-compiler, and Ninja (the commands below select the Ninja generator).
+compiler, and Ninja (the commands below select the Ninja generator). The
+optional native `zmq` transport needs the libzmq development package; CMake
+detects it automatically, `-DPYFMI_INTEROP_WITH_ZMQ=ON` requires it, and
+`-DPYFMI_INTEROP_WITH_ZMQ=OFF` disables it. An FMU built with `zmq` needs the
+libzmq runtime on the machine that loads it.
 
 From a checkout, build the native runtime first, then install the Python
 package in editable mode:

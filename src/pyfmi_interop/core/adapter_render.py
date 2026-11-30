@@ -430,56 +430,59 @@ def _pb_decode(adapter: AdapterModel, message: str) -> str:
 
 
 def _resolve_uri_source(adapter: AdapterModel) -> str:
-    """Generated transport URI resolver, parameter-first or environment-only."""
+    """Generated transport URI resolver over the FMI parameter interface."""
 
     names = {item.name for item in adapter.parameters}
-    if not names:
-        return (
-            """
-std::string resolve_transport_uri(const @STEM@_Instance&,
-                                  std::string& error) {
-    const char* raw = std::getenv("PYFMI_INTEROP_TRANSPORT");
-    std::string value = raw != nullptr ? std::string(raw) : std::string();
-    const char* endpoint_raw = std::getenv("PYFMI_INTEROP_TRANSPORT_ENDPOINT");
-    const std::string endpoint =
-        endpoint_raw != nullptr ? std::string(endpoint_raw) : std::string();
-    if (value.empty()) {
-        value = "loopback";
-    }
-    if (value == "none") {
-        error = "a transport role requires PYFMI_INTEROP_TRANSPORT to name a backend";
-        return {};
-    }
-    if (value.find("://") == std::string::npos && !endpoint.empty()) {
-        value += "://" + endpoint;
-    }
-    return value;
-}
-"""
-        ).replace("@STEM@", adapter.stem)
     transport = "model.transport" if "transport" in names else '""'
     bind = "model.bind_address" if "bind_address" in names else '""'
     peer = "model.peer_address" if "peer_address" in names else '""'
+    role = adapter.role if adapter.role else "none"
+    topic = model_id(adapter.wire_model).hex()
     return f'''
 std::string resolve_transport_uri(const {adapter.stem}_Instance& model,
                                   std::string& error) {{
     const std::string scheme = {transport};
     const std::string bind = {bind};
     const std::string peer = {peer};
-    if (scheme.empty() || scheme == "loopback") {{
-        return "loopback";
-    }}
-    if (scheme != "udp" && scheme != "tcp" && scheme != "unix") {{
-        error = "parameter 'transport' value '" + scheme +
-                "' is not accepted; accepted values: loopback, udp, tcp, unix";
+    if (scheme.empty()) {{
+        error = "parameter 'transport' is required for a transport role; "
+                "accepted values: loopback, udp, tcp, unix, zmq";
         return {{}};
     }}
-    if (bind.empty()) {{
-        if (scheme == "unix") {{
-            error = "parameter 'bind_address' is required for transport 'unix'";
+    if (scheme == "loopback") {{
+        return "loopback";
+    }}
+    if (scheme != "udp" && scheme != "tcp" && scheme != "unix" &&
+        scheme != "zmq") {{
+        error = "parameter 'transport' value '" + scheme +
+                "' is not accepted; accepted values: loopback, udp, tcp, "
+                "unix, zmq";
+        return {{}};
+    }}
+    if (scheme == "zmq") {{
+        const std::string role = "{role}";
+        const std::string topic = "{topic}";
+        if (bind.empty() && role != "receiver") {{
+            error = "parameter 'bind_address' is required for transport 'zmq'";
             return {{}};
         }}
-        return "loopback";
+        if (peer.empty() && role != "sender") {{
+            error = "parameter 'peer_address' is required for transport 'zmq'";
+            return {{}};
+        }}
+        const std::string effective_bind =
+            bind.empty() ? std::string("0.0.0.0:0") : bind;
+        std::string uri = "zmq://" + effective_bind + "?";
+        if (!peer.empty()) {{
+            uri += "peer=" + peer + "&";
+        }}
+        uri += "role=" + role + "&topic=" + topic;
+        return uri;
+    }}
+    if (bind.empty()) {{
+        error = "parameter 'bind_address' is required for transport '" +
+                scheme + "'";
+        return {{}};
     }}
     if (scheme == "unix") {{
         if (bind.front() != '/' && bind.front() != '@') {{

@@ -23,6 +23,8 @@ Records live in the cold-storage archive; extract one with `pb archive read <ID>
   The Python layer splits into a SysML-free core and a SysML boundary; ModelSpec and BuildConfig are the public contract, ModelDefinition stays internal, SysML is parsed once, and each artifact owns one FMI facade.
 - **ID-007** — Lower packages are SysML-free · accepted · 2026-11-22 · `ID-007`
   Artifact-family packages generate from an interface model without SysML, one composition layer per family owns ingestion, and the SysML vocabulary is a dependency-free artifact.
+- **ID-010** — Transport configuration is metadata or a parameter set, never the environment · accepted · 2026-11-30 · `ID-010`
+  The runtime and generated adapter read transport configuration only from build-time metadata and the FMI parameter interface; environment variables are removed, missing configuration is an error, and ZeroMQ joins the registered backends.
 
 ### Architecture
 

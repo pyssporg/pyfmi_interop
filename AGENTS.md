@@ -43,7 +43,8 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   and never re-resolves the export unit.
 - The C++ layer in `src/runtime/` owns the reusable `ModelRuntime` interface,
   the fixed-step scheduler, the wire codec, the serialization backends, and the
-  `Transport` registry; the UDP and TCP backends live in `src/transport/`.
+  `Transport` registry; the UDP, TCP, Unix, and ZeroMQ backends live in
+  `src/transport/`.
 - The generated model owns the typed signal members, value-reference
   accessors, the `user_step` hook, and the factory
   `pyfmi_interop_create_model`. The generated adapter owns only the flow to
@@ -78,9 +79,16 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   the `pyfmi_interfaces` generator's — and they never share a binary.
 - **Two registered seams.** Serialization is chosen when the adapter is
   generated, one emitter per backend; transports are chosen at run time by
-  name — loopback, UDP, TCP. A name resolves to one backend, an unknown or
-  unavailable backend is an error rather than a fallback, and endpoints are
-  deployment data from the environment or a manifest, never SSD/SSP content.
+  name — loopback, UDP, TCP, Unix, ZMQ. A name resolves to one backend, an
+  unknown or unavailable backend is an error rather than a fallback. Transport
+  configuration comes only from build-time metadata (role, serialization,
+  model-id topic, generated parameter lookup) and the FMU parameter interface
+  (`transport`, `bind_address`, `peer_address`, causality=parameter,
+  variability=fixed, initial=exact). The process environment is never read. A
+  missing or empty `transport` value for a non-`none` role is an error at
+  `fmi2ExitInitializationMode`, never a loopback default. Endpoints stay out of
+  SSD/SSP so the SSP remains portable; the SSV parameter set supplies runtime
+  values.
 - **The generated artifact is the unit under test.** Assertions run against the
   emitted C++ source, the per-model CMake build, or the packed `.fmu`, not
   against an intermediate string the writer might not use.

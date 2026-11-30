@@ -27,6 +27,7 @@ from .ir import (
 )
 from .schema import schema_entries
 from .serialization import get as get_serialization
+from .wire import model_id as wire_model_id
 
 __all__ = [
     "package_fmu",
@@ -112,7 +113,7 @@ def package_fmu(
             serialization,
             model_name=model_name,
         ),
-        "resources/transport.json": _transport_json(),
+        "resources/transport.json": _transport_json(model),
         binary_arcname: binary.read_bytes(),
     }
     # Only the selected backend's artifacts travel with the binary: a packed or
@@ -178,12 +179,15 @@ def _runtime_json(
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _transport_json() -> bytes:
-    """Consumer documentation for the parameter-first transport contract."""
+def _transport_json(model: ModelDefinition) -> bytes:
+    """Consumer documentation for the parameter-only transport contract."""
 
+    topic = wire_model_id(model).hex()
     payload = {
-        "default": "loopback",
-        "schemes": ["loopback", "udp", "tcp", "unix"],
+        "configuration": "parameter",
+        "required": ["transport"],
+        "optional": ["bind_address", "peer_address"],
+        "schemes": ["loopback", "udp", "tcp", "unix", "zmq"],
         "parameter_keys": [
             "transport",
             "bind_address",
@@ -191,14 +195,16 @@ def _transport_json() -> bytes:
             "queue_depth",
             "deadline_s",
         ],
-        "env": "PYFMI_INTEROP_TRANSPORT",
-        "env_fallback": "only when the model declares no parameter interface",
+        "role": model.role,
+        "topic": topic,
         "uri_examples": [
             "loopback",
             "udp://239.0.0.1:5000",
             "tcp://127.0.0.1:5001",
             "unix:///tmp/model.sock",
             "unix://@model-name",
+            f"zmq://127.0.0.1:5555?role=sender&topic={topic}",
+            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}",
         ],
     }
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")

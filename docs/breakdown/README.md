@@ -1,8 +1,3 @@
----
-title: Product Breakdown — pyfmi_interop
-summary: Current-state record of why the wire-format contract exists, the artifacts it promises, and how they are built, verified, and released.
----
-
 # Product Breakdown — pyfmi_interop
 
 Current-state record of `pyfmi_interop`: why it exists, the contracts it

@@ -123,10 +123,14 @@ ModelDefinition IR ─► serializer ─► framing ─► transport
 - **Framing — one authority.** Every backend shares the length-delimited,
   CRC32-checked, version-tagged envelope; wire version 2 adds `payload_format`
   to it. Field numbers are append-only and the reserved range stays reserved.
-- **Transport — run-time lifetime.** Loopback, UDP, and TCP are registered by
-  name and resolved when the adapter runs. This is the deployment boundary:
-  endpoints are instance parameters, never SSD/SSP content, so an SSP stays
-  portable.
+- **Transport — run-time lifetime.** Loopback, UDP, TCP, Unix, and ZMQ are
+  registered by name and resolved when the adapter runs. This is the deployment
+  boundary: endpoints are instance parameters supplied by the SSV parameter
+  set, never SSD/SSP content, so an SSP stays portable. Configuration comes
+  only from build-time metadata (role, serialization, model-id topic) and the
+  FMU parameter interface; the process environment is never read, and a missing
+  `transport` for a non-`none` role fails initialization rather than falling
+  back to loopback.
 
 The deployment parameter port is initialization-only configuration: its members
 are FMI `causality="parameter"`, `variability="fixed"`, and never wire fields;
@@ -179,13 +183,15 @@ Direction follows FMI causality:
 ## Transport boundary
 
 The repository defines the wire frame, not a protocol. Byte transports
-(`loopback`, `udp`, `tcp`, `unix`) carry the frame; this tree ships the `Transport`
-interface and those registered backends, and no protocol binding. A transport
-is selected at run time from the URI scheme by `make_transport()`; an unknown
-scheme throws `TransportError` listing the registered names rather than
-substituting another transport. Endpoints are deployment data resolved from
-the instance's parameter interface (the environment is only a fallback) —
-never SSD/SSP content, so a packaged SSP stays portable.
+(`loopback`, `udp`, `tcp`, `unix`, `zmq`) carry the frame; this tree ships the
+`Transport` interface and those registered backends, and no protocol binding. A
+transport is selected at run time from the URI scheme by `make_transport()`; an
+unknown scheme throws `TransportError` listing the registered names rather than
+substituting another transport. Endpoints are deployment data resolved only
+from the instance's parameter interface — never the process environment, and
+never SSD/SSP content, so a packaged SSP stays portable. A missing or empty
+`transport` value for a non-`none` role is an error at
+`fmi2ExitInitializationMode`, never a loopback default.
 
 ## Generated versus runtime boundary
 

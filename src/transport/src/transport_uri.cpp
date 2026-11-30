@@ -85,6 +85,30 @@ Endpoint parse_endpoint(const std::string& text, const char* field) {
     return endpoint;
 }
 
+bool is_hex_digit(char character) {
+    return std::isxdigit(static_cast<unsigned char>(character)) != 0;
+}
+
+void validate_topic(const std::string& value) {
+    if (value.size() != 16u) {
+        throw TransportError("transport URI: topic '" + value +
+                             "' must be exactly 16 hexadecimal characters");
+    }
+    for (const char character : value) {
+        if (!is_hex_digit(character)) {
+            throw TransportError("transport URI: topic '" + value +
+                                 "' is not hexadecimal");
+        }
+    }
+}
+
+void validate_role(const std::string& value) {
+    if (value != "sender" && value != "receiver" && value != "adapter") {
+        throw TransportError("transport URI: role '" + value +
+                             "' must be sender, receiver or adapter");
+    }
+}
+
 std::string parse_unix_path(const std::string& text, const char* field) {
     if (text.empty()) {
         throw TransportError(std::string("transport URI: empty unix ") + field);
@@ -185,6 +209,20 @@ Uri parse_uri(std::string_view uri) {
                     } else {
                         parsed.peer = parse_endpoint(value, "peer endpoint");
                     }
+                } else if (key == "role") {
+                    if (parsed.scheme != "zmq") {
+                        throw TransportError("transport URI: option '" + key +
+                                             "' is only valid for zmq");
+                    }
+                    validate_role(value);
+                    parsed.role = value;
+                } else if (key == "topic") {
+                    if (parsed.scheme != "zmq") {
+                        throw TransportError("transport URI: option '" + key +
+                                             "' is only valid for zmq");
+                    }
+                    validate_topic(value);
+                    parsed.topic = value;
                 } else {
                     throw TransportError("transport URI: unknown option '" + key + "'");
                 }

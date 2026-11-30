@@ -201,7 +201,7 @@ Empty payload for the same model and header values (format opaque):
 ## Transport seam
 
 The runtime ships a byte-frame `Transport` interface, a static registry, and
-four backends (loopback, UDP, TCP, and Unix datagrams). All calls are
+five backends (loopback, UDP, TCP, Unix datagrams, and ZeroMQ). All calls are
 non-blocking; the step loop never waits for a peer.
 
 ### Interface
@@ -235,7 +235,11 @@ udp://<bind-host>:<port>[?peer=<host>:<port>]
 tcp://<bind-host>:<port>[?peer=<host>:<port>]
 unix:///abs/path.sock[?peer=/abs/peer.sock]
 unix://@name[?peer=@peer]
+zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&topic=<16 hex>
 ```
+
+`?` starts the first query option and `&` separates later options, so a `zmq`
+URI with no peer uses `?role=...&topic=...`.
 
 * `<port>` is decimal; `0` asks the OS for an ephemeral port.
 * UDP: one datagram is one frame. Frames larger than 65507 bytes are rejected
@@ -256,15 +260,27 @@ unix://@name[?peer=@peer]
   it connects. The envelope is self-delimiting, so partial reads are buffered
   until the 56-byte header yields `payload_length` and the whole frame is
   present. A peer disconnect closes that connection without blocking the step.
+* ZeroMQ: `zmq` is the fifth backend. `role` and `topic` are build-time
+  metadata appended by the generator or facade, not user parameters, and are
+  invalid on non-`zmq` schemes. `topic` is the 8-byte `wire.model_id` written
+  as 16 lowercase hex characters. A sender PUB-binds and requires
+  `bind_address`; a receiver SUB-connects and requires `peer_address`, leaving
+  `bind_address` unused (`0.0.0.0:0`); an adapter PUB-binds and SUB-connects
+  and requires both. One ZMQ message is the multipart pair `[8-byte topic
+  frame, unchanged wire frame]`; sending is non-blocking and latest-wins, and
+  no backend reads a clock.
 * IPv6 literals use brackets (`[::1]:port`); the POSIX reference backend
   currently implements IPv4 sockets.
 
-`PYFMI_INTEROP_TRANSPORT` carries the URI. An empty value selects `loopback`;
-`none` is not a backend, so a model that opens a transport reports an error for
-it. The legacy `PYFMI_INTEROP_TRANSPORT_ENDPOINT` still supplies the authority
-when the value is a bare scheme. This environment channel is only consulted
-when the model declares no parameter interface; a model whose role is `none`
-never opens a transport.
+Transport configuration comes only from build-time metadata (role,
+serialization, model-id topic, generated parameter lookup) and the FMU
+parameter interface (`transport`, `bind_address`, `peer_address`,
+causality=parameter, variability=fixed, initial=exact). The process environment
+is never read. A missing or empty `transport` value for a non-`none` role is an
+error at `fmi2ExitInitializationMode`, never a loopback default. `none` is not
+a backend; a model whose role is `none` never opens a transport. Endpoints stay
+out of SSD/SSP so the SSP remains portable, and the SSV parameter set supplies
+runtime values.
 
 ### Registry
 
@@ -277,11 +293,11 @@ REGISTER_TRANSPORT("loopback", []() -> std::unique_ptr<Transport> {
 ```
 
 `make_transport(name_or_uri)` selects by scheme (`loopback`, `udp`, `tcp`,
-`unix`) and throws `TransportError` listing every registered name when the
-scheme is unknown. `transport_names()` returns the sorted names. The UDP, TCP,
-and Unix backends live in the static library `pyfmi_interop_transport`, so
-consumers link that archive with whole-archive to keep its registration
-objects.
+`unix`, `zmq`) and throws `TransportError` listing every registered name when
+the scheme is unknown. `transport_names()` returns the sorted names. The UDP,
+TCP, Unix, and ZeroMQ backends live in the static library
+`pyfmi_interop_transport`, so consumers link that archive with whole-archive to
+keep its registration objects.
 
 ### Stats
 
@@ -337,6 +353,23 @@ adapter compiles the codec its backend emits and does not depend on that mode.
 A frame with a bad CRC, a mismatched model id, a mismatched serializer, or a
 payload the codec rejects is dropped and counted; the step continues with the
 previous input values rather than failing or injecting NaN.
+
+### Python reference subscriber
+
+`pyfmi_interop.zmq_reference` is an optional Python reference for the `zmq`
+transport; the `pyfmi-interop[zmq]` extra adds `pyzmq>=25`. It is not a
+production transport and reads no clock.
+
+On ZeroMQ one message is exactly two frames: frame 0 is the 8-byte model id
+(the subscription topic) and frame 1 is one complete wire frame (56-byte
+envelope plus payload), unchanged. There is no extra length prefix. A
+`Subscriber` matches the topic and the decoded header's model id, then decodes
+frame 1 with `pyfmi_interop.wire.decode`; a `Publisher` sends the pair
+non-blocking and reports refusal instead of waiting.
+
+The C++ `zmq` backend now exists in `src/transport/src/zmq_transport.cpp` and
+is the authoritative runtime. This module exercises the same convention from
+Python so downstream repositories can build Python subscribers.
 
 ## Schema bundle
 
@@ -399,10 +432,11 @@ model-id domain separator and `<d`/`<IB` record layout, magic `PFMI`, version
 | `src/runtime/src/wire.cpp` | Packed little-endian envelope, CRC32/ISO-HDLC table, portable SHA-256 (no OpenSSL) |
 | `src/runtime/include/pyfmi_interop/runtime/transport.hpp` | Byte-frame `Transport`, `TransportStats`, registry, `REGISTER_TRANSPORT` |
 | `src/runtime/include/pyfmi_interop/runtime/loopback_transport.hpp` | In-process reference byte transport |
-| `src/transport/include/pyfmi_interop/transport/transport_uri.hpp` | URI grammar shared by the UDP, TCP, and Unix backends |
+| `src/transport/include/pyfmi_interop/transport/transport_uri.hpp` | URI grammar shared by the UDP, TCP, Unix, and ZeroMQ backends |
 | `src/transport/include/pyfmi_interop/transport/udp_transport.hpp` | One-datagram-per-frame UDP backend |
 | `src/transport/include/pyfmi_interop/transport/tcp_transport.hpp` | Stream backend with envelope reassembly |
 | `src/transport/include/pyfmi_interop/transport/unix_transport.hpp` | One-datagram-per-frame `AF_UNIX`/`SOCK_DGRAM` backend (pathname or abstract) |
+| `src/transport/include/pyfmi_interop/transport/zmq_transport.hpp` | ZeroMQ backend: PUB bind and/or SUB connect, multipart topic + wire frame |
 | `src/runtime/include/pyfmi_interop/runtime/payload.hpp` | `PayloadCodec` interface plus the compile-time `payload_mode_name()` |
 | `src/runtime/src/payload.cpp` | Reports the selected payload mode to dependents |
 

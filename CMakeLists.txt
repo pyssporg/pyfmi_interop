@@ -9,6 +9,10 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(wire)
 pyfmi_interop_resolve_wire()
 
+# Optional native ZeroMQ transport.  Resolved before any subdirectory so the
+# transport archive and its consumers can link pyfmi_interop::zmq.
+include(zeromq)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -36,6 +40,12 @@ function(pyfmi_interop_link_transport_whole_archive target)
             "-Wl,--whole-archive"
             "$<TARGET_FILE:pyfmi_interop_transport>"
             "-Wl,--no-whole-archive")
+    endif()
+    # The archive is linked by file path, so its usage requirements do not
+    # propagate; apply the optional zmq include dir, definition, and library
+    # directly to the consumer.
+    if(TARGET pyfmi_interop::zmq)
+        target_link_libraries(${target} PRIVATE pyfmi_interop::zmq)
     endif()
 endfunction()
 

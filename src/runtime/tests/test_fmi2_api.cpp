@@ -42,44 +42,26 @@ int fail(const char* message) {
     return EXIT_FAILURE;
 }
 
-void set_no_model(bool enabled) {
-#if defined(_WIN32)
-    _putenv_s("PYFMI_INTEROP_TEST_NO_MODEL", enabled ? "1" : "");
-#else
-    if (enabled) {
-        setenv("PYFMI_INTEROP_TEST_NO_MODEL", "1", 1);
-    } else {
-        unsetenv("PYFMI_INTEROP_TEST_NO_MODEL");
-    }
-#endif
-}
+bool g_no_model = false;
+TransportRole g_role = TransportRole::None;
+
+void set_no_model(bool enabled) { g_no_model = enabled; }
 
 void set_role(const char* role) {
-#if defined(_WIN32)
-    _putenv_s("PYFMI_INTEROP_TEST_ROLE", role != nullptr ? role : "");
-#else
-    if (role != nullptr) {
-        setenv("PYFMI_INTEROP_TEST_ROLE", role, 1);
-    } else {
-        unsetenv("PYFMI_INTEROP_TEST_ROLE");
+    if (role == nullptr) {
+        g_role = TransportRole::None;
+        return;
     }
-#endif
-}
-
-void set_transport(const char* name) {
-#if defined(_WIN32)
-    _putenv_s("PYFMI_INTEROP_TRANSPORT", name != nullptr ? name : "");
-    _putenv_s("PYFMI_INTEROP_TRANSPORT_ENDPOINT", "");
-    _putenv_s("PYFMI_INTEROP_TRANSPORT_TIMEOUT_MS", "");
-#else
-    if (name != nullptr) {
-        setenv("PYFMI_INTEROP_TRANSPORT", name, 1);
+    const std::string_view value(role);
+    if (value == "sender") {
+        g_role = TransportRole::Sender;
+    } else if (value == "receiver") {
+        g_role = TransportRole::Receiver;
+    } else if (value == "adapter") {
+        g_role = TransportRole::Adapter;
     } else {
-        unsetenv("PYFMI_INTEROP_TRANSPORT");
+        g_role = TransportRole::None;
     }
-    unsetenv("PYFMI_INTEROP_TRANSPORT_ENDPOINT");
-    unsetenv("PYFMI_INTEROP_TRANSPORT_TIMEOUT_MS");
-#endif
 }
 
 class TestModel final : public ModelRuntime, public WireModelCodec {
@@ -110,7 +92,7 @@ public:
         command_ = 0.0;
         setpoint_ = 0;
         gain_ = 2.0;
-        transport_ = "loopback";
+        transport_.clear();
         steps_ = 0;
         last_time_ = 0.0;
     }
@@ -207,23 +189,7 @@ public:
 
     WireModelCodec* wire_codec() noexcept override { return this; }
 
-    TransportRole transport_role() const override {
-        const char* value = std::getenv("PYFMI_INTEROP_TEST_ROLE");
-        if (value == nullptr) {
-            return TransportRole::None;
-        }
-        const std::string role(value);
-        if (role == "sender") {
-            return TransportRole::Sender;
-        }
-        if (role == "receiver") {
-            return TransportRole::Receiver;
-        }
-        if (role == "adapter") {
-            return TransportRole::Adapter;
-        }
-        return TransportRole::None;
-    }
+    TransportRole transport_role() const override { return g_role; }
 
     const char* interop_parameter_string(const char* name,
                                          std::size_t* length) const override {
@@ -294,7 +260,7 @@ private:
 // Strong test factory.  The shared facade carries a weak default; the test
 // executable exports this definition (ENABLE_EXPORTS) so it wins at load time.
 extern "C" pyfmi_interop::ModelRuntime* pyfmi_interop_create_model() {
-    if (std::getenv("PYFMI_INTEROP_TEST_NO_MODEL") != nullptr) {
+    if (g_no_model) {
         return nullptr;
     }
     return new TestModel();
@@ -305,7 +271,6 @@ extern "C" void pyfmi_interop_destroy_model(pyfmi_interop::ModelRuntime* model) 
 }
 
 int main() {
-    set_transport(nullptr);
     set_role(nullptr);
 
     fmi2CallbackFunctions callbacks {};
@@ -527,16 +492,37 @@ int main() {
     }
     fmi2FreeInstance(component);
 
+    // A transport role with an empty (unset) transport parameter is an error,
+    // not a loopback default.
+    g_last_log.clear();
+    component = fmi2Instantiate("missing-transport", fmi2CoSimulation, "guid",
+                                "file:///tmp", &callbacks, fmi2False, fmi2False);
+    if (component == nullptr) {
+        return fail("instantiate must accept a model with an unset transport");
+    }
+    if (fmi2SetupExperiment(component, fmi2False, 0.0, 0.0, fmi2False, 0.0) != fmi2OK ||
+        fmi2EnterInitializationMode(component) != fmi2OK ||
+        fmi2ExitInitializationMode(component) != fmi2Error) {
+        return fail("exitInitializationMode must fail for an empty transport");
+    }
+    if (g_last_log.find("is required") == std::string::npos) {
+        return fail("empty transport failure must log a clear message");
+    }
+    fmi2FreeInstance(component);
+
     // Role-aware stepping: adapter does receive -> apply -> step -> publish ->
     // send around a loopback byte transport.  The first step has no inbound
     // frame and must hold its input value; the second consumes the published
     // frame.
-    set_transport("loopback");
     g_last_log.clear();
     component = fmi2Instantiate("loopback", fmi2CoSimulation, "guid",
                                 "file:///tmp", &callbacks, fmi2False, fmi2False);
     if (component == nullptr) {
         return fail("instantiate must accept the loopback transport");
+    }
+    const fmi2String loopback_value[] = {"loopback"};
+    if (fmi2SetString(component, transport_vr, 1, loopback_value) != fmi2OK) {
+        return fail("set loopback transport parameter");
     }
     if (fmi2SetupExperiment(component, fmi2False, 0.0, 0.0, fmi2False, 0.0) != fmi2OK ||
         fmi2EnterInitializationMode(component) != fmi2OK ||
@@ -558,7 +544,6 @@ int main() {
         return fail("loopback exchange must apply the received payload");
     }
     fmi2FreeInstance(component);
-    set_transport(nullptr);
     set_role(nullptr);
 
     fmi2FreeInstance(nullptr);

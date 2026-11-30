@@ -24,10 +24,10 @@ from .serialization import names as serialization_names
 
 __all__ = ["build_parser", "main"]
 
-#: Byte transports shipped in ``transport/``.  The C++ registry
-#: (``make_transport``/``transport_names``) is authoritative at run time; this
-#: list is the operator-facing view and must match it.
-_BYTE_TRANSPORTS = ("loopback", "udp", "tcp", "unix")
+#: Byte transports exposed to operators, including the ZeroMQ backend.  The
+#: C++ registry (``make_transport``/``transport_names``) is authoritative at
+#: run time; this list is the operator-facing view and must match it.
+_BYTE_TRANSPORTS = ("loopback", "udp", "tcp", "unix", "zmq")
 
 
 def build_parser() -> argparse.ArgumentParser:

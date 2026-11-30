@@ -34,7 +34,7 @@ separate composition layer, not a package in this tree.
   `.builder`, `.packaging`, `.schema`, `.native`, `.roles`, and `.timing` re-export.
 - **C++ runtime:** `src/runtime/` holds `ModelRuntime`, the scheduler, the wire
   codec, the `Transport` registry and loopback; `src/transport/` holds
-  UDP, TCP, and Unix datagram backends.
+  UDP, TCP, Unix datagram, and ZeroMQ backends.
 - **Wire:** `core/wire/`, `src/runtime/src/wire.cpp`, and `core/serialization/`
   define the envelope, payload schema, and `wire.json`; byte transports carry
   the frame. `core/schema.py` is a backwards-compatible facade over the backends.

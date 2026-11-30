@@ -7,7 +7,11 @@ an FMI 2.0 CoSimulation FMU. It is SysML-free; SysML ingestion is the separate
 
 ## Install
 
-Build the native runtime before installing the Python package:
+Build the native runtime before installing the Python package. The optional
+native `zmq` transport needs the libzmq development package; CMake enables it
+when found (`PYFMI_INTEROP_WITH_ZMQ=AUTO`), `ON` requires it, and `OFF`
+disables it. `ZMQ_ROOT` points CMake at a non-system libzmq prefix. An FMU
+built with `zmq` needs the libzmq runtime on the machine that loads it.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -171,8 +175,8 @@ not `none`. `pyfmi-interop build` passes these path variables, resolving them
 for the checkout or the installed wheel, and leaves `PYFMI_INTEROP_WIRE` at its
 default.
 
-The transport library is linked whole because the UDP, TCP, and Unix backends
-register themselves from static initializers, and a plain archive link would
+The transport library is linked whole because the UDP, TCP, Unix, and ZeroMQ
+backends register themselves from static initializers, and a plain archive link would
 drop them. The generated project fails configuration with a clear message when
 a role model is configured without the transport include directory or library:
 
@@ -186,30 +190,52 @@ a role model is configured without the transport include directory or library:
 `pyfmi-interop build` resolves both automatically for a role model and keeps
 passing only the runtime for a `none` model.
 
-The transport is selected at run time by `PYFMI_INTEROP_TRANSPORT`, whose URI
-selects the backend and endpoint:
+Transport configuration comes only from build-time metadata and the FMU
+parameter interface; the process environment is never read. The `transport`,
+`bind_address`, and `peer_address` parameters select the backend and endpoint,
+for example in an SSV parameter set:
 
-- `loopback` — in-process, the default;
+```text
+transport    = udp
+bind_address = 0.0.0.0:7401
+peer_address = 127.0.0.1:7402
+```
+
+- `loopback` — in-process, no endpoint;
 - `udp://<bind-host>:<port>[?peer=<host>:<port>]` — one datagram per frame;
 - `tcp://<bind-host>:<port>[?peer=<host>:<port>]` — stream transport;
 - `unix:///abs/path.sock` or `unix://@name` (`?peer=` optional) — single-host
-  `AF_UNIX` datagram, one datagram per frame.
+  `AF_UNIX` datagram, one datagram per frame;
+- `zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&topic=<16 hex>`
+  — ZeroMQ, one multipart message per frame. `role` and `topic` are build-time
+  metadata appended by the generator or facade, not parameters; `topic` is the
+  8-byte `wire.model_id` as 16 lowercase hex characters.
 
-A port of `0` asks the OS for an ephemeral port. A model that declares the
-parameter interface takes `transport`, `bind_address`, and `peer_address` from
-its FMI parameters; the environment is the fallback only when no parameter
-interface is declared. Those parameters are initialization configuration and
-never wire fields; the write window is stated once in the byte-transport
-contract (`docs/breakdown/01-product/adapter-contract.md`). Runtime behaviour
-belongs in `in` ports (`causality="input"`), not parameters.
-`PYFMI_INTEROP_TRANSPORT_ENDPOINT`
-is the legacy suffix for a bare scheme name. The full grammar, framing, and
-validation rules are in `docs/wire.md`.
+A `zmq` sender PUB-binds and needs `bind_address`; a receiver SUB-connects and
+needs `peer_address`:
+
+```text
+# sender (PUB bind)
+transport    = zmq
+bind_address = 0.0.0.0:5555
+
+# receiver (SUB connect)
+transport    = zmq
+peer_address = 127.0.0.1:5555
+```
+
+A port of `0` asks the OS for an ephemeral port. A missing or empty `transport`
+value for a non-`none` role is an error at `fmi2ExitInitializationMode`, never
+a loopback default. Those parameters are initialization configuration and never
+wire fields; the write window is stated once in the byte-transport contract
+(`docs/breakdown/01-product/adapter-contract.md`). Runtime behaviour belongs in
+`in` ports (`causality="input"`), not parameters. The full grammar, framing,
+and validation rules are in `docs/wire.md`.
 
 `generate` writes `--serialization` into `model.json`; `package` reads it and
 bundles only that backend's artifacts. Every FMU also carries
-`resources/transport.json`, which documents the default transport, the
-parameter keys, and the `PYFMI_INTEROP_TRANSPORT` environment fallback.
+`resources/transport.json`, which documents the parameter contract, the
+accepted schemes, and the model-id topic; there is no environment fallback.
 `queue_depth` and `deadline_s` are listed there among the recognised keys, but
 the C++ runtime does not consume them; only `transport`, `bind_address`, and
 `peer_address` affect the selected transport.
@@ -235,7 +261,7 @@ the built shared library. The library must exist and match the model name.
 
 | Command | Purpose |
 | --- | --- |
-| `pyfmi-interop transports` | List the byte transport names (`loopback`, `udp`, `tcp`, `unix`). |
+| `pyfmi-interop transports` | List the byte transport names (`loopback`, `udp`, `tcp`, `unix`, `zmq`). |
 | `pyfmi-interop serializations` | List the payload backends (`protobuf`, `packed`, `opaque`). |
 | `pyfmi-interop inspect --model-json PATH` | Load and validate IR JSON and print the model summary. |
 | `pyfmi-interop schema --model-json PATH --out DIR [--serialization NAME]` | Emit the selected backend's schema bundle (`wire.json`, plus `<Model>.proto` for protobuf). |

@@ -7,7 +7,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <memory>
 #include <new>
 #include <optional>
@@ -85,11 +84,6 @@ void log_instantiate_error(const fmi2CallbackFunctions* functions,
                       fmi2Error, "error", "%s", message);
 }
 
-std::string environment_value(const char* name) {
-    const char* value = std::getenv(name);
-    return value != nullptr ? std::string(value) : std::string();
-}
-
 std::uint32_t instance_identity(const std::string& name) {
     std::uint32_t hash = 2166136261u;  // FNV-1a, stable across processes.
     for (const char character : name) {
@@ -99,71 +93,84 @@ std::uint32_t instance_identity(const std::string& name) {
     return hash == 0u ? 1u : hash;
 }
 
-bool declares_parameter_interface(const ModelRuntime* model) {
-    if (model == nullptr) {
-        return false;
-    }
-    for (const auto& signal : model->signals()) {
-        if (signal.direction == Direction::Parameter) {
-            return true;
-        }
-    }
-    return false;
-}
-
 std::string parameter_text(const ModelRuntime* model, const char* key) {
     std::size_t length = 0;
     const char* value = model->interop_parameter_string(key, &length);
     return value != nullptr ? std::string(value, length) : std::string();
 }
 
-// `PYFMI_INTEROP_TRANSPORT` carries the full URI.  The legacy endpoint
-// variable still supplies the authority for a bare scheme.  The default is
-// loopback.  This channel is only consulted when the model declares no
-// parameter interface at all; an authored interface is authoritative.
-std::string resolve_environment_transport_uri(std::string& error) {
-    std::string value = environment_value("PYFMI_INTEROP_TRANSPORT");
-    const std::string endpoint = environment_value("PYFMI_INTEROP_TRANSPORT_ENDPOINT");
-    if (value.empty()) {
-        value = "loopback";
-    }
-    if (value == "none") {
-        error = "a transport role requires PYFMI_INTEROP_TRANSPORT to name a backend";
-        return {};
-    }
-    if (value.find("://") == std::string::npos && !endpoint.empty()) {
-        value += "://" + endpoint;
-    }
-    return value;
-}
+constexpr char kTransportError[] =
+    "parameter 'transport' is required for a transport role; accepted values: "
+    "loopback, udp, tcp, unix, zmq";
 
 // Parameter values are deployment configuration: `transport`, `bind_address`,
-// `peer_address`, `queue_depth`, and `deadline_s` are the recognised keys.  A
-// model with a parameter interface never reads the environment, so two
-// instances in one process can bind different endpoints.
-std::string resolve_transport_uri(const ModelRuntime* model, std::string& error) {
-    if (!declares_parameter_interface(model)) {
-        return resolve_environment_transport_uri(error);
-    }
-
+// `peer_address`, `queue_depth`, and `deadline_s` are the recognised keys.
+// Build-time metadata (role and model-id topic) is baked into this resolver.
+std::string resolve_transport_uri(
+    const ModelRuntime* model, TransportRole role,
+    const std::array<std::uint8_t, wire::kModelIdSize>& model_id,
+    std::string& error) {
     const std::string scheme = parameter_text(model, "transport");
     const std::string bind = parameter_text(model, "bind_address");
     const std::string peer = parameter_text(model, "peer_address");
 
-    if (scheme.empty() || scheme == "loopback") {
-        return "loopback";
-    }
-    if (scheme != "udp" && scheme != "tcp" && scheme != "unix") {
-        error = "parameter 'transport' value '" + scheme +
-                "' is not accepted; accepted values: loopback, udp, tcp, unix";
+    if (scheme.empty()) {
+        error = kTransportError;
         return {};
     }
-    if (bind.empty()) {
-        if (scheme == "unix") {
-            error = "parameter 'bind_address' is required for transport 'unix'";
+    if (scheme == "loopback") {
+        return "loopback";
+    }
+    if (scheme != "udp" && scheme != "tcp" && scheme != "unix" &&
+        scheme != "zmq") {
+        error = "parameter 'transport' value '" + scheme +
+                "' is not accepted; accepted values: loopback, udp, tcp, "
+                "unix, zmq";
+        return {};
+    }
+    if (scheme == "zmq") {
+        const char* role_text = "none";
+        switch (role) {
+            case TransportRole::Sender:
+                role_text = "sender";
+                break;
+            case TransportRole::Receiver:
+                role_text = "receiver";
+                break;
+            case TransportRole::Adapter:
+                role_text = "adapter";
+                break;
+            case TransportRole::None:
+                break;
+        }
+        if (bind.empty() && role != TransportRole::Receiver) {
+            error = "parameter 'bind_address' is required for transport 'zmq'";
             return {};
         }
-        return "loopback";
+        if (peer.empty() && role != TransportRole::Sender) {
+            error = "parameter 'peer_address' is required for transport 'zmq'";
+            return {};
+        }
+        const std::string effective_bind =
+            bind.empty() ? std::string("0.0.0.0:0") : bind;
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string topic;
+        topic.reserve(model_id.size() * 2u);
+        for (const auto byte : model_id) {
+            topic.push_back(kHex[(byte >> 4) & 0x0fu]);
+            topic.push_back(kHex[byte & 0x0fu]);
+        }
+        std::string uri = "zmq://" + effective_bind + "?";
+        if (!peer.empty()) {
+            uri += "peer=" + peer + "&";
+        }
+        uri += std::string("role=") + role_text + "&topic=" + topic;
+        return uri;
+    }
+    if (bind.empty()) {
+        error = "parameter 'bind_address' is required for transport '" +
+                scheme + "'";
+        return {};
     }
     if (scheme == "unix" && bind.front() != '/' && bind.front() != '@') {
         error = "parameter 'bind_address' value '" + bind +
@@ -367,7 +374,8 @@ fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
         }
 
         std::string uri_error;
-        const std::string uri = resolve_transport_uri(instance->model, uri_error);
+        const std::string uri = resolve_transport_uri(
+            instance->model, instance->role, instance->model_id, uri_error);
         if (uri.empty()) {
             return report_error(
                 instance, "fmi2ExitInitializationMode: " +
