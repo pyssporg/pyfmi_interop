@@ -2,7 +2,7 @@
 id: IMP-001
 type: imp
 title: The FMI layer is still a half-private switch
-summary: The CLI can generate only the core facade and cannot package an adapter tree, while adapter manifests still carry fmi_layer
+summary: The CLI can generate only the core facade and cannot package an adapter tree, so an adapter FMU needs a Python caller
 date: 2026-11-20
 status: suggested
 ---
@@ -22,15 +22,11 @@ adapter stays Python-only by accident.
   `src/pyfmi_interop/cli.py:134-145` passes no layer choice.
 - `package` rebuilds only the core facade; an adapter FMU needs a Python caller
   for the `pyfmi_interfaces` document and wire files (`INFO-007`).
-- `fmi_layer` remains in the manifest: written at
-  `src/pyfmi_interop/core/adapter_render.py:41` and `:93`, valued `psysml2`
-  (`src/pyfmi_interop/core/adapter_model.py:52`), and rejected on load
-  (`src/pyfmi_interop/core/adapter_render.py:132`).
 
 1. Add a layer option to `generate --model-json` and record enough for
    `package` to rebuild the FMU.
-2. Give the adapter its own packaging entry point, reject adapter trees in the
-   CLI, and drop `fmi_layer`.
+2. Give the adapter its own packaging entry point and reject adapter trees in
+   the CLI.
 
 - Done when: one documented command chain per artifact yields a valid FMU with
   the right `modelDescription.xml`, and no manifest carries a field the contract

@@ -8,7 +8,6 @@ all live here.
 from __future__ import annotations
 
 from .adapter import (
-    FMI_LAYER,
     AdapterModel,
     AdapterSignal,
     adapter_from_reduction,
@@ -60,7 +59,6 @@ __all__ = [
     "DEFAULT_STRING_CAPACITY",
     "DataType",
     "Direction",
-    "FMI_LAYER",
     "ModelDefinition",
     "ModelSpec",
     "ProjectionError",

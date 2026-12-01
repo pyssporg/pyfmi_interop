@@ -1,4 +1,4 @@
-"""Shared helpers for the core and SysML test suites.
+"""Shared helpers for the core test suite.
 
 Only helpers live here: no tests, and no fixture that changes what a test
 asserts.  The demo model is the five-signal fixture the golden artifacts were

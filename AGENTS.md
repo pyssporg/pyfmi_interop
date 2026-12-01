@@ -142,8 +142,7 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
 - SysML ingestion lives outside this repository: install `pyfmi-sysml` from its
   checkout in a workspace that provides `pycps-sysml` and `pyfmi-interfaces`.
   There is no `[sysml]` extra and no `--sysml` flag here.
-- Tests: `python -m pytest -m "not slow"`; the default CI gate. The `sysml`
-  marker stays declared for suites that opt into it. Full suite:
+- Tests: `python -m pytest -m "not slow"`; the default CI gate. Full suite:
   `python -m pytest`; `slow` is an orthogonal qualifier for long native runs.
 - Channel matrix: `python -m pytest tests/e2e/test_channel_matrix.py` builds a
   sender and a receiver FMU from one interface and runs both channel modes; it

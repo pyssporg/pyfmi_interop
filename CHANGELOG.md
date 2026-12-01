@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Python runtime client (`pyfmi_interop.transport`, `zmq_reference`) is
   gone. The runtime interface is the generated FMU and its parameters, Python
   is build-time only, and the top-level exports shrink to the build contract.
+- Breaking: the `psysml2` artifact marker is gone. `FMI_LAYER` is no longer
+  exported, `fmi_layer` is no longer written to `model.json` or `wire.json`,
+  and `load_adapter_model` no longer rejects files that lack it. The unused
+  `sysml` pytest marker is also removed.
 
 ## [0.7.0] - 2026-11-24
 

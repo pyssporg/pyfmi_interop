@@ -2,7 +2,7 @@
 id: TEST-001
 type: test
 title: Test strategy
-summary: Eight pytest markers grade the fault class; the SysML-free suite covers the core and CLI, with generated sources, the CMake build, and the packed FMU as the artifacts under test.
+summary: Seven pytest markers grade the fault class; the SysML-free suite covers the core and CLI, with generated sources, the CMake build, and the packed FMU as the artifacts under test.
 date: 2026-11-20
 status: current
 ---
@@ -29,7 +29,6 @@ SysML package and carries no test dependency on `pyfmi-sysml`.
 | contract | two directions disagreeing | the IR JSON round-trip and the generated model ABI against the runtime headers |
 | system | end-to-end breakage | the CLI and the native build, from IR input to a packaged `.fmu` |
 | cpp | a toolchain-dependent native breakage | the runtime and a generated model under C++17 and CMake |
-| sysml | SysML ingestion, declared but unused here | reserved for suites that opt in |
 | slow | long native runs, an orthogonal qualifier | the same system and cpp artifacts |
 
 Default gate: `python -m pytest -m "not slow"` plus `ctest` after the native

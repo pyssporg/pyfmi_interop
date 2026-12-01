@@ -41,15 +41,11 @@ if TYPE_CHECKING:
 __all__ = [
     "AdapterModel",
     "AdapterSignal",
-    "FMI_LAYER",
     "adapter_from_reduction",
     "require_fmi_layer",
     "select_component",
 ]
 
-#: Published FMI-layer marker written to ``wire.json`` and ``model.json`` and
-#: checked by :func:`load_adapter_model`; it is part of the artifact contract.
-FMI_LAYER = "psysml2"
 
 def require_fmi_layer():
     """Return the ``pyfmi_interfaces`` FMI-layer emitters the adapter uses.
@@ -189,7 +185,7 @@ def adapter_from_reduction(
     if not _is_identifier(selected.name):
         raise ValueError(
             f"component name {selected.name!r} is not a C identifier; the "
-            "psysml2 FMI layer cannot name its build target"
+            "FMI layer cannot name its build target"
         )
 
     reduced = {variable.name: variable for variable in selected.variables}
@@ -198,7 +194,7 @@ def adapter_from_reduction(
     if extra or missing:
         raise ValueError(
             "the IR and the pyfmi_interfaces reduction disagree about the signal "
-            f"set (only in SysML: {extra}; only in IR: {missing})"
+            f"set (only in the interface model: {extra}; only in IR: {missing})"
         )
 
     wire_names = sorted(

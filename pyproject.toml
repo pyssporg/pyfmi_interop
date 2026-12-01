@@ -85,6 +85,5 @@ markers = [
   "contract: two directions must agree (IR round-trip, generated/runtime ABI)",
   "system: the CLI and the native build are driven end to end",
   "cpp: requires a working C++ toolchain and CMake",
-  "sysml: reserved for suites that opt into SysML ingestion",
   "slow: not part of the default CI subset",
 ]

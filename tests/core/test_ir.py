@@ -62,7 +62,7 @@ def test_assign_value_references_starts_at_one_in_canonical_order() -> None:
 
 @pytest.mark.parametrize("name", ["a.b", "a b", "a__b", "1a", "out.value[0]"])
 def test_interface_names_are_carried_by_the_ir(name: str) -> None:
-    # SysML/FMI names are interface names; the serialization backend maps them
+    # Interface/FMI names are interface names; the serialization backend maps them
     # to its own identifier.  The IR only rejects names that cannot be carried.
     _model(_signal(name)).validate()
 

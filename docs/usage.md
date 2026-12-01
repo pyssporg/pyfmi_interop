@@ -318,8 +318,7 @@ ruff check src tests
 python -m pytest -m "not slow"
 ```
 
-`python -m pytest` runs the full suite. The `sysml` marker stays declared for
-suites that opt into it, though this repository no longer ships SysML tests.
-CI runs `-m "not slow"` on Python 3.11 and 3.12 after building the runtime;
-`slow` remains an orthogonal qualifier for long native runs. The moved SysML
-ingestion and end-to-end tests live in `pyfmi_sysml`.
+`python -m pytest` runs the full suite. CI runs `-m "not slow"` on Python 3.11
+and 3.12 after building the runtime; `slow` remains an orthogonal qualifier for
+long native runs. The moved SysML ingestion and end-to-end tests live in
+`pyfmi_sysml`.

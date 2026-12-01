@@ -147,9 +147,8 @@ ruff check src tests
 python -m pytest -m "not slow"
 ```
 
-The default gate is `python -m pytest -m "not slow"`; the `sysml` marker stays
-declared for suites that opt into it, though this repository no longer ships
-SysML tests. See `docs/breakdown/04-verification/` for the test ladder and
+The default gate is `python -m pytest -m "not slow"`. See
+`docs/breakdown/04-verification/` for the test ladder and
 `AGENTS.md` for the contributor rules.
 
 ## Documentation

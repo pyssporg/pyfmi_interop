@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .adapter_model import FMI_LAYER, AdapterModel, AdapterSignal
+from .adapter_model import AdapterModel, AdapterSignal
 from .ir import DataType, Direction, ModelDefinition, Signal, fingerprint
 from .serialization import get as get_serialization
 from .serialization.naming import message_identifier, wire_direction
@@ -38,7 +38,6 @@ def render_adapter_wire_json(adapter: AdapterModel) -> str:
 
     backend = get_serialization(adapter.serialization)
     payload = {
-        "fmi_layer": FMI_LAYER,
         "format": backend.name,
         "format_id": backend.format_id,
         "format_version": 1,
@@ -90,7 +89,6 @@ def adapter_model_json(adapter: AdapterModel) -> bytes:
     """Return the deterministic ``model.json`` for the joined model."""
 
     payload = {
-        "fmi_layer": FMI_LAYER,
         "name": adapter.identifier,
         "identifier": adapter.identifier,
         "model_name": adapter.model_name,
@@ -124,16 +122,15 @@ def adapter_model_json(adapter: AdapterModel) -> bytes:
 
 
 def load_adapter_model(model_dir: str | Path) -> dict[str, Any]:
-    """Read the ``model.json`` this layer wrote, without the IR round-trip."""
+    """Read and return the ``model.json`` this layer wrote.
 
-    payload = json.loads(
+    The IR round-trip is not re-derived here; the caller gets the recorded
+    artifact descriptor as-is.
+    """
+
+    return json.loads(
         (Path(model_dir) / "model.json").read_text(encoding="utf-8")
     )
-    if payload.get("fmi_layer") != FMI_LAYER:
-        raise ValueError(
-            f"{model_dir}: model.json was not written by the {FMI_LAYER} FMI layer"
-        )
-    return payload
 
 
 def wire_model_from_adapter_json(payload: Any) -> ModelDefinition:

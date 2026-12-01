@@ -39,7 +39,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from .adapter_model import (
-    FMI_LAYER,
     AdapterModel,
     AdapterSignal,
     adapter_from_reduction,
@@ -59,7 +58,6 @@ from .serialization.protobuf import render_proto
 __all__ = [
     "AdapterModel",
     "AdapterSignal",
-    "FMI_LAYER",
     "adapter_from_reduction",
     "adapter_model_json",
     "load_adapter_model",
