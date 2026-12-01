@@ -1,13 +1,13 @@
 ---
 id: CP-005
 type: capability
-title: Use case: generate a sender or receiver FMU
-summary: An integrator turns one interface specification into an FMU that publishes its inputs or consumes its outputs.
+title: Use case: generate a sender, receiver, or adapter FMU
+summary: An integrator turns one interface specification into an FMU that publishes its inputs, consumes its outputs, or both.
 date: 2026-12-01
 status: current
 ---
 
-# Use case: generate a sender or receiver FMU
+# Use case: generate a sender, receiver, or adapter FMU
 
 ## Purpose
 
@@ -19,6 +19,6 @@ An integrator asks: “Turn this interface into an FMU that sends its inputs or 
 
 The actor supplies an interface specification and chooses the channel shape. The product returns a packaged FMU whose declared variables match the interface and whose direction follows causality (`INFO-001`, `CP-009`).
 
-The actor can check success by loading the FMU in an FMI 2.0 host and seeing the same interface it specified. One interface can be built as sender, receiver, or both, and fan-out and fan-in are build choices (`CP-009`).
+The actor can check success by loading the FMU in an FMI 2.0 host and seeing the same interface it specified. One interface can be built as a sender, a receiver, or both (`CP-009`).
 
-The use case strains when the actor wants to change role or channel mode at run time: both are baked at build, so a different channel shape is a rebuild. Equations are outside the promise; the interface defines signals, not model behavior.
+The use case strains when the actor wants to change role or channel mode at run time: a different channel shape is a rebuild (`CP-009`). Equations stay outside the interface specification (`INFO-001`).

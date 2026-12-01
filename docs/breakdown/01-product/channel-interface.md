@@ -26,7 +26,7 @@ Direction follows causality, and the derived role is:
 | `adapter` | inputs and outputs | publishes inputs, consumes outputs |
 | `none` | parameters only | no wire traffic |
 
-`BuildConfig.role` may narrow the derived role, never widen it (`INFO-001`). `BuildConfig.mode` selects the topology:
+`BuildConfig.role` may narrow the derived role, never widen it. `BuildConfig.mode` selects the topology:
 
 | Mode | Topology | Constraint |
 |---|---|---|
@@ -34,6 +34,6 @@ Direction follows causality, and the derived role is:
 | `fan-out` (default) | one-to-many | any transport |
 | `fan-in` | many-to-one | `zmq` only |
 
-Only `fan-out` and `fan-in` are implemented; `single` is proposed. Endpoint ownership is orthogonal: either publisher or subscriber may own the local endpoint for any mode (`CP-010`). Today `fan-out` fixes publisher ownership and `fan-in` fixes subscriber ownership. Mode is baked per artifact; delivery is separate (`CP-011`).
+All three modes are implemented. Endpoint ownership is orthogonal to mode: either publisher or subscriber may own the endpoint, and an `adapter` owns both ends. Mode is baked per artifact; delivery is separate (`CP-011`).
 
-Topic identity, where the transport carries one, is derived from the wire model id, not authored. The model id hashes the INPUT/OUTPUT signals and their types, so changing the interface changes the topic; topic is not a `BuildConfig` field.
+Topic identity comes from the wire model id, not authoring. The id hashes the model name and each wire signal's name, direction, value reference, and data type, parameters excluded, so any wire-interface change, including direction or rename, moves the topic. Topic is not a `BuildConfig` field.

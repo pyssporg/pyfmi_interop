@@ -24,6 +24,4 @@ Fill is a build-time choice (`BuildConfig.fill`) applied when a sender has no se
 | `start` | declared start | declared start | declared start | declared start |
 | `error` | fail `fmi2DoStep` | fail `fmi2DoStep` | fail `fmi2DoStep` | fail `fmi2DoStep` |
 
-`last-valid` holds the last value from a set call or an applied frame; `start` uses the FMI start value; `error` fails the step instead of filling. Fill applies per signal and never becomes a wire field.
-
-No fill selector exists yet; current behavior is `last-valid` (hold).
+`last-valid` holds the last value from a set call or an applied frame; `start` uses the FMI start value; `error` fails the step instead of filling (`CP-014`). Fill applies per signal and never becomes a wire field.

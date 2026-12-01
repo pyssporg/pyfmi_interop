@@ -19,6 +19,4 @@ An integrator asks: “Point this FMU at a different peer without rebuilding it.
 
 The actor supplies the transport name and endpoint values through the FMU parameter interface (`CP-010`), reinitializes, and runs the same artifact. Success is observable: the FMU reaches the new peer while the interface and build stay unchanged.
 
-The declared transports and both channel modes support this (`CP-010`, `CP-009`). Endpoints belong to deployment, so the SSP stays portable and the SSV supplies the values.
-
-Only deployment values move; role and channel mode are baked into the artifact, and a different channel shape requires a rebuild (`CP-005`). A missing or unknown value fails initialization rather than falling back.
+Only deployment values move (`CP-010`). A missing or unknown value fails initialization (`CP-010`, `CP-014`).

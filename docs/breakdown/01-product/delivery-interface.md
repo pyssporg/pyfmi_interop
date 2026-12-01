@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator choosing how frames are produced uses this node to know the sender and receiver strategies and why queue depth is documented but not yet exposed; without it, `fmi2DoStep` semantics differ per artifact.
+The integrator choosing how frames are produced uses this node to know the sender and receiver strategies, queue behavior, and gap fill; without it, `fmi2DoStep` semantics differ per artifact.
 
 ---
 
@@ -28,6 +28,4 @@ Delivery is build-time behavior: what a sender offers each step, how a receiver 
 
 `BuildConfig.queue_capacity` bounds the FIFO. A sender has no queue and always sends once per `fmi2DoStep`; with no new set-value calls, fill applies. A receiver with no frame also applies fill (`CP-012`). `fmi2Get*` is valid after every `fmi2DoStep`.
 
-The design gives queue receivers a synthetic off-wire INTEGER `queue_depth`; it is documented here but not yet in the interface definition or emitted. It is not a wire field.
-
-No selector, FIFO, or fill choice exists yet; runtime behavior today is sender-sends-current plus receiver-holds-last.
+A queue receiver exposes its pending-frame depth as an addon output (`CP-013`); step-failure recovery is `CP-014`.

@@ -17,8 +17,8 @@ The integrator deploying a generated FMU uses this scenario to know what must be
 
 An integrator asks: “Connect this FMU to my peer over the chosen transport and exchange the declared values each step.”
 
-The actor instantiates the FMU, supplies the transport name and endpoint values through the FMU parameter interface (`CP-010`), exits initialization, and steps the model. A sender publishes its inputs; a receiver consumes its outputs.
+The actor instantiates the FMU, supplies the transport name and endpoint values through the FMU parameter interface (`CP-010`), exits initialization, and steps the model. A sender publishes its inputs, a receiver consumes its outputs, and an adapter does both (`CP-009`).
 
-Success is observable: the peer receives the declared values, and the FMU reports no transport error. The declared transports and both channel modes fit this scenario (`CP-010`, `CP-009`).
+Success is observable: the peer receives the declared values, and the FMU reports no transport error.
 
-The use case strains when the deployment value is missing or unknown: initialization fails rather than falling back to loopback or the environment. Endpoints belong to deployment, not to the SSP (`CP-010`).
+The use case strains at the peer: a mismatched artifact shows as a rejected frame (`CP-009`, `CP-014`).

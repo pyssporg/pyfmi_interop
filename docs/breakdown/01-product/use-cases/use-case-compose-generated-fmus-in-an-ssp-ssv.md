@@ -17,8 +17,8 @@ The system integrator assembling a portable composition uses this scenario to kn
 
 A system integrator asks: “Compose this sender and receiver in an SSP and set their endpoints at deployment, without rebuilding the SSP.”
 
-The actor gets portable composition: the generated FMUs are standard FMI 2.0 CoSimulation components, endpoints stay out of the SSD/SSP, and the SSV supplies the runtime transport values (`CP-010`).
+The actor gets portable composition: the generated FMUs are standard FMI 2.0 CoSimulation components, endpoints stay out of the SSP, and the SSV supplies the runtime transport values (`CP-010`).
 
 Success is observable: the same SSP runs against a different SSV without rebuilding either FMU. The composition keeps the interface, not the deployment addresses.
 
-The use case strains at role and mode: each generated artifact carries its role and channel mode, so a composition that needs both directions uses separate sender and receiver builds (`CP-009`, `CP-005`).
+The use case strains at role and mode: a two-way composition uses one adapter build or two one-way builds (`CP-009`). A composition that needs fan-in inherits the channel transport constraint (`CP-009`).
