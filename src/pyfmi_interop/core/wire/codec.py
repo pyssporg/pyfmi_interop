@@ -46,6 +46,7 @@ __all__ = [
     "WIRE_VERSION",
     "decode",
     "encode",
+    "frame_model_id",
     "model_id",
 ]
 
@@ -219,11 +220,41 @@ def decode(buf: bytes | bytearray | memoryview) -> DecodedFrame:
     subclass; a ``struct.error`` never escapes.
     """
 
+    view = _as_byte_view(buf, "buf")
+    header = _parse_header(view)
+    total = _declared_total(view, header)
+    payload = bytes(view[HEADER_SIZE:total])
+    actual_payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
+    if actual_payload_crc32 != header.payload_crc32:
+        raise PayloadChecksumError(
+            f"payload CRC32 {header.payload_crc32:#010x} != {actual_payload_crc32:#010x}"
+        )
+    return DecodedFrame(header=header, payload=payload)
+
+
+def frame_model_id(frame: bytes) -> bytes:
+    """Return the 8-byte model id of a complete envelope frame.
+
+    Only the header is parsed and validated; the payload is never decoded or
+    checksummed.  A too-short or invalid header raises a :class:`~.WireError`.
+    """
+
+    view = _as_byte_view(frame, "frame")
+    header = _parse_header(view)
+    _declared_total(view, header)
+    return header.model_id
+
+
+def _as_byte_view(buf: bytes | bytearray | memoryview, name: str) -> memoryview:
     if not isinstance(buf, (bytes, bytearray, memoryview)):
-        raise TypeError("buf must be bytes-like")
+        raise TypeError(f"{name} must be bytes-like")
     view = memoryview(buf)
     if view.format != "B":
         view = view.cast("B")
+    return view
+
+
+def _parse_header(view: memoryview) -> Header:
     if len(view) < HEADER_SIZE:
         raise TruncatedFrame(
             f"buffer holds {len(view)} bytes, shorter than the {HEADER_SIZE}-byte header"
@@ -275,26 +306,7 @@ def decode(buf: bytes | bytearray | memoryview) -> DecodedFrame:
             f"(opaque=0, protobuf=1, packed=2)"
         )
 
-    if payload_length > 0xFFFFFFFF - HEADER_SIZE:
-        raise LengthOverflow(
-            f"payload length {payload_length} overflows the uint32 frame length"
-        )
-    total = HEADER_SIZE + payload_length
-    if total > len(view):
-        raise LengthOverflow(
-            f"frame declares {total} bytes but the buffer holds {len(view)}"
-        )
-    if total < len(view):
-        raise TrailingBytes(f"frame is {total} bytes but the buffer holds {len(view)}")
-
-    payload = bytes(view[HEADER_SIZE:total])
-    actual_payload_crc32 = zlib.crc32(payload) & 0xFFFFFFFF
-    if actual_payload_crc32 != payload_crc32:
-        raise PayloadChecksumError(
-            f"payload CRC32 {payload_crc32:#010x} != {actual_payload_crc32:#010x}"
-        )
-
-    header = Header(
+    return Header(
         magic=bytes(magic),
         wire_version=wire_version,
         header_size=header_size,
@@ -309,7 +321,22 @@ def decode(buf: bytes | bytearray | memoryview) -> DecodedFrame:
         reserved=reserved,
         header_crc32=header_crc32,
     )
-    return DecodedFrame(header=header, payload=payload)
+
+
+def _declared_total(view: memoryview, header: Header) -> int:
+    payload_length = header.payload_length
+    if payload_length > 0xFFFFFFFF - HEADER_SIZE:
+        raise LengthOverflow(
+            f"payload length {payload_length} overflows the uint32 frame length"
+        )
+    total = HEADER_SIZE + payload_length
+    if total > len(view):
+        raise LengthOverflow(
+            f"frame declares {total} bytes but the buffer holds {len(view)}"
+        )
+    if total < len(view):
+        raise TrailingBytes(f"frame is {total} bytes but the buffer holds {len(view)}")
+    return total
 
 
 def _format_value(value: int | PayloadFormat) -> int:

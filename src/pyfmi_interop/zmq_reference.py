@@ -9,7 +9,9 @@ There is no extra length prefix.
 Each socket is owned by one thread: create, use, and close a :class:`Subscriber`
 or :class:`Publisher` on the same thread. The module is deterministic and reads
 no clock; ``Subscriber.receive`` waits only through ZMQ's poll timeout and the
-timeout is always caller-supplied. The authoritative runtime is the C++ ``zmq``
+timeout is always caller-supplied. Endpoints are passed to libzmq unchanged, so
+any opaque libzmq endpoint string (including ``ipc:///path``) is accepted; this
+module does no scheme validation. The authoritative runtime is the C++ ``zmq``
 transport once it is implemented; this module only defines and exercises the
 Python end of the convention so downstream repositories can build subscribers.
 """
@@ -155,7 +157,13 @@ class Subscriber:
 
 
 class Publisher:
-    """A ZMQ ``PUB`` that sends ``[model_id, frame]`` without blocking."""
+    """A ZMQ ``PUB`` that sends ``[model_id, frame]`` without blocking.
+
+    PUB/XPUB never block: ``send`` is best-effort, each peer's queue is bounded
+    by ``SNDHWM``, and a full queue drops its oldest message. libzmq exposes no
+    drop counter and there is no replay, so a lossless consumer needs a
+    different transport contract.
+    """
 
     def __init__(
         self,

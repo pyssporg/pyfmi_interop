@@ -82,6 +82,19 @@ def test_empty_poll_returns_none(context, demo_model) -> None:
         assert subscriber.receive(0.0) is None
 
 
+def test_ipc_endpoint_is_accepted(context, demo_model, tmp_path) -> None:
+    endpoint = f"ipc://{tmp_path / 'zmq.sock'}"
+    topic = wire.model_id(demo_model)
+    with (
+        Publisher(endpoint, context=context) as publisher,
+        Subscriber(endpoint, topic, context=context) as subscriber,
+    ):
+        received = _deliver(
+            subscriber, lambda: publisher.send(_frame(demo_model), model_id=topic)
+        )
+    assert received.header.model_id == topic
+
+
 def test_frame_for_different_model_id_is_not_delivered(context, demo_model) -> None:
     endpoint = _endpoint()
     topic = wire.model_id(demo_model)

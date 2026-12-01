@@ -193,6 +193,16 @@ never SSD/SSP content, so a packaged SSP stays portable. A missing or empty
 `transport` value for a non-`none` role is an error at
 `fmi2ExitInitializationMode`, never a loopback default.
 
+### Wire envelope and ZMQ ownership
+
+The wire envelope is the single authority for the ZMQ topic: the 8-byte model
+id comes from the frame header (`wire.frame_model_id`), not a module-side copy.
+Modules decide what a message is and what guarantee is required; ZMQ decides how
+bytes move. Frame bytes are never interpreted in socket code, and no module may
+claim a delivery property libzmq does not provide. Best-effort fan-out is the
+accepted default; a lossless consumer needs a different transport contract, not
+a stronger claim about PUB.
+
 ## Generated versus runtime boundary
 
 | Owned by the generator | Owned by the runtime | Owned by the user |

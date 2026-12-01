@@ -89,6 +89,7 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   `fmi2ExitInitializationMode`, never a loopback default. Endpoints stay out of
   SSD/SSP so the SSP remains portable; the SSV parameter set supplies runtime
   values.
+- **Wire envelope owns the ZMQ topic; libzmq owns movement.** Modules decide what a message is and what guarantee is required; ZMQ decides how bytes move. Frame bytes are never interpreted in socket code, and no module may claim a delivery property libzmq does not provide. Best-effort fan-out is the accepted default; a lossless consumer needs a different transport contract, not a stronger claim about PUB.
 - **The generated artifact is the unit under test.** Assertions run against the
   emitted C++ source, the per-model CMake build, or the packed `.fmu`, not
   against an intermediate string the writer might not use.

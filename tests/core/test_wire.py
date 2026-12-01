@@ -126,6 +126,20 @@ def test_model_id_is_stable() -> None:
     assert wire.model_id(_model()).hex() == MODEL_ID_HEX
 
 
+def test_frame_model_id_reads_the_header_without_the_payload() -> None:
+    frame = _frame(b"hello")
+    assert wire.frame_model_id(frame) == bytes.fromhex(MODEL_ID_HEX)
+
+    corrupted = bytearray(frame)
+    corrupted[-1] ^= 0x01
+    assert wire.frame_model_id(corrupted) == bytes.fromhex(MODEL_ID_HEX)
+
+
+def test_frame_model_id_rejects_a_truncated_frame() -> None:
+    with pytest.raises(wire.TruncatedFrame):
+        wire.frame_model_id(_frame()[: wire.HEADER_SIZE - 1])
+
+
 def test_model_id_ignores_step_size_but_changes_with_the_interface() -> None:
     base = wire.model_id(_model())
     stepped = ir.ModelDefinition(

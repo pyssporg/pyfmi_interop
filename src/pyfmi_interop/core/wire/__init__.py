@@ -1,8 +1,9 @@
 """Wire envelope: the byte framing that carries an opaque protobuf payload.
 
-The public surface is :func:`encode`, :func:`decode`, :func:`model_id`, the
-:class:`Header` / :class:`DecodedFrame` records, the :data:`HEADER_SIZE` and
-:data:`WIRE_VERSION` constants, and the :class:`WireError` taxonomy.  See
+The public surface is :func:`encode`, :func:`decode`, :func:`model_id`,
+:func:`frame_model_id`, the :class:`Header` / :class:`DecodedFrame` records, the
+:data:`HEADER_SIZE` and :data:`WIRE_VERSION` constants, and the
+:class:`WireError` taxonomy.  See
 ``docs/wire.md`` for the byte layout and the model-id and CRC definitions.
 """
 
@@ -18,6 +19,7 @@ from .codec import (
     PayloadFormat,
     decode,
     encode,
+    frame_model_id,
     model_id,
 )
 from .errors import (
@@ -65,5 +67,6 @@ __all__ = [
     "WireError",
     "decode",
     "encode",
+    "frame_model_id",
     "model_id",
 ]
