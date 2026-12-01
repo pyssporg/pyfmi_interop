@@ -19,7 +19,7 @@ The generator maintainer adding a C++ emission needs one file-role map; without 
 
 | File | Role |
 | --- | --- |
-| `core/codegen/__init__.py` | It exposes `generate_model(model, out_dir, config)`, where `config` is a `BuildConfig` or `None` and there is no `fmi_layer` argument. |
+| `core/codegen/__init__.py` | It exposes `generate_model(model, out_dir, config=None)`, where `config` is a `BuildConfig` or `None`. |
 | `core/codegen/cpp.py` | It renders the sources, the hook, `model.json`, and the CMake file in the IR's canonical order. |
 | `model_runtime.hpp` | It declares the typed signal members, value-reference accessors, runtime overrides, and codec hooks. |
 | `model_runtime.cpp` | It implements signal descriptors, reset, the `step` that calls `user_step`, value access, and codec metadata. |
@@ -28,4 +28,4 @@ The generator maintainer adding a C++ emission needs one file-role map; without 
 | `CMakeLists.txt` | It compiles the two translation units and links the static runtime, its public headers, and the selected transport. |
 | `model.json` | It is the build manifest carrying the IR fingerprint. |
 
-Equal IR and equal inputs produce byte-identical sources. The generator emits the interface and an empty hook; it does not synthesize equations or a solver, so change the IR or a template and regenerate.
+Equal IR and equal inputs produce byte-identical sources. The generator emits the interface and an empty hook; it does not synthesize equations or a solver.

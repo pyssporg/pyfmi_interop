@@ -15,14 +15,16 @@ The generator and reviewer deciding which layer owns a change need one component
 
 ---
 
-Composition reduces SysML once, the core emits IR-backed C++ and the adapter, the native runtime executes the schedule, and the generated model supplies signals and `user_step`.
+Reduction -> `ModelSpec`: composition reduces SysML once.
+`ModelSpec` -> generated C++ and adapter: the core emits both.
+generated C++ and adapter -> packaged FMU: the runtime executes, packaging writes the archive.
 
 | Component | Seam it owns | Must not own |
 | --- | --- | --- |
-| Core build path | It turns IR or `ModelSpec` into C++ sources, wire schema, adapter, and a packaged FMU. | It must not parse SysML, hold equations, or become a runtime endpoint. |
-| Composition layer | It reduces SysML once to `ModelSpec` and calls the generator. | It must not generate, renumber wire fields, or emit FMI. |
-| Interface model | It owns the FMI interface model and emitters that seed each facade. | It must not hold equations or the wire payload. |
-| Vocabulary | It carries `PysspCore` and artifact terms without Python dependencies. | It must not hold the parser, IR, or policies. |
-| C++ runtime | It owns `ModelRuntime`, the scheduler, wire codec, `Transport` registry, and loopback. | It must not own per-backend payloads or FMI entry points. |
-| Transport backends | They own endpoint grammar and byte movement for UDP, TCP, Unix, and ZeroMQ. | They must not own payload format, topic meaning, or channel mode. |
-| Generated model and adapter | The model owns typed signals, accessors, `user_step`, and the factory, and the adapter owns wire flow and takes its facade from `pyfmi_interfaces`. | They must not share a binary or put equations outside `user_step`. |
+| Core build path | It owns generation from `ModelSpec` through packaging. | SysML parsing, equations, runtime endpoint |
+| Composition layer | It reduces SysML once to `ModelSpec` and calls the generator. | generation, wire renumbering, FMI emission |
+| Interface model | It owns the FMI interface model and emitters that seed each facade. | equations, wire payload |
+| Vocabulary | It carries `PysspCore` and artifact terms without Python dependencies. | parser, IR, policies |
+| C++ runtime | It owns `ModelRuntime`, the scheduler, wire codec, `Transport` registry, and loopback. | per-backend payloads, FMI entry points |
+| Transport backends | They own endpoint grammar and byte movement for UDP, TCP, Unix, and ZeroMQ. | payload format, topic meaning, channel mode |
+| Generated model and adapter | The model owns typed signals, accessors, `user_step`, and the factory; the adapter owns wire flow and takes its facade from `pyfmi_interfaces`. | a shared binary, equations outside `user_step` |

@@ -15,8 +15,10 @@ The composition and implementor deciding what to depend on needs one boundary �
 
 ---
 
-The artifact is the contract. A caller hands in an interface specification — IR JSON or `ModelSpec` — plus `BuildConfig`, and receives a packaged FMU whose parameter interface (`transport`, `bind_address`, `peer_address`) configures the wire. Nothing else crosses the boundary: an implementing application loads a sender FMU or a receiver FMU and never imports this package at run time.
+An implementing application loads a sender or receiver FMU and speaks the wire; nothing else crosses.
 
-Python is the build path: it owns generation, adapter emission, packaging, and the CLI, and `pyfmi_sysml` composes SysML through that build API.
+A caller hands in IR JSON or `ModelSpec` plus `BuildConfig` and receives a packaged FMU whose parameter interface configures the wire.
 
-The failure condition is a second runtime interface: any documented way to speak the wire that is not a generated FMU reopens the parity problem this boundary closes.
+Python is the build path.
+
+The failure condition is a second runtime interface: any other documented way to speak the wire reopens the parity problem this boundary closes.

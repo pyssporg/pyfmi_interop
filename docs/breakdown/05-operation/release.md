@@ -32,4 +32,5 @@ wheel contains `_runtime/libpyfmi_interop_runtime.a`,
 `_runtime/include/`, and `_runtime/cmake/wire.cmake`. The tag guard requires a
 `v<version>` tag equal to the imported `__version__`; publish uploads `dist/`
 and attaches it to the GitHub release with `fail_on_unmatched_files: true`. The
-current release is 0.7.0 (`src/pyfmi_interop/__init__.py:42`, `CHANGELOG.md`).
+current version lives in `pyfmi_interop.__version__` (`src/pyfmi_interop/__init__.py:42`),
+with release history in `CHANGELOG.md`.

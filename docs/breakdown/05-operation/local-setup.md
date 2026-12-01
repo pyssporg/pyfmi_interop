@@ -24,12 +24,11 @@ a venv; the wheel build follows the same order.
 4. Run the native tests with `ctest --test-dir build --output-on-failure`.
 5. Install the package: `python -m venv .venv`, `. .venv/bin/activate`, then `pip install -e ".[dev]"`.
 
-An editable install succeeds without the native archives; a wheel build requires
-them, and building or running a generated model needs them in `build/runtime/`
-or under `pyfmi_interop/_runtime/`. `pip install -e ".[dev]"` installs
-`pyfmi-interfaces`, the adapter FMI layer; there is no `[sysml]` extra. SysML
-composition installs the sibling checkouts
-editable with `pip install --no-deps -e ../pycps_sysml -e ../pyfmi_interfaces -e ../pyfmi_sysml`.
-`python -m build` requires the runtime in `build/runtime/`; a source-only install
-can opt out with `PYFMI_INTEROP_ALLOW_MISSING_RUNTIME=1`. The editable install
-provides the `pyfmi-interop` CLI.
+- The native archives are required for a wheel or a generated model, in
+  `build/runtime/` or `pyfmi_interop/_runtime/`; an editable install does not
+  need them, and `PYFMI_INTEROP_ALLOW_MISSING_RUNTIME=1` opts a source-only
+  install out.
+- `pip install -e ".[dev]"` installs `pyfmi-interfaces` for the adapter layer
+  and the `pyfmi-interop` CLI, and there is no `[sysml]` extra.
+- SysML composition instead installs the sibling checkouts editable with
+  `pip install --no-deps -e ../pycps_sysml -e ../pyfmi_interfaces -e ../pyfmi_sysml`.

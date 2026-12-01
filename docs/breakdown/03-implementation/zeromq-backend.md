@@ -15,13 +15,17 @@ The backend implementer adding ZeroMQ needs its socket shapes and channel metada
 
 ---
 
-`zmq` is the fifth transport. Its URI is
+A `zmq` message is one multipart pair `[8-byte topic frame, wire frame]`, sent non-blocking with latest-wins delivery. Its URI is
 `zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>`.
-`role`, `mode`, and `topic` are channel metadata, not user parameters, and are invalid on non-`zmq` schemes; `topic` is the 8-byte `wire.model_id` as 16 lowercase hex characters.
+`role`, `mode`, and `topic` are channel metadata, invalid on non-`zmq` schemes; `topic` is the 8-byte `wire.model_id` as 16 hex.
 
 | Mode | Sender / adapter | Receiver |
 | --- | --- | --- |
 | `fan-out` | PUB bind | SUB connect |
 | `fan-in` | PUB connect | XSUB bind, resend subscription |
 
-`fan-in` uses `XSUB` because a bound `SUB` receives nothing; the binding receiver re-sends `b"\x01" + topic` whenever a peer attaches, since libzmq never replays a subscription to a late peer. A binding end takes `bind_address`, a connecting end `peer_address`. One ZMQ message is the multipart pair `[8-byte topic frame, unchanged wire frame]`, sent non-blocking with latest-wins delivery; no backend reads a clock. Both modes are best-effort, with no delivery, ordering, or replay guarantee beyond PUB/SUB. The optional C++ backend is selected by CMake `PYFMI_INTEROP_WITH_ZMQ=AUTO|ON|OFF`; a packaged `zmq` FMU needs the libzmq runtime on the target.
+`fan-in` uses `XSUB` because a bound `SUB` receives nothing; the binding receiver re-sends `b"\x01" + topic` on attach, since libzmq never replays a late subscription. A binding end takes `bind_address`, a connecting end `peer_address`.
+
+- The C++ backend is selected by CMake `PYFMI_INTEROP_WITH_ZMQ=AUTO|ON|OFF` (`cmake/zeromq.cmake:3`).
+- A packaged `zmq` FMU needs libzmq on the target (`README.md:53-56`).
+- Both modes are best-effort PUB/SUB with no delivery, ordering, or replay guarantee (`docs/architecture.md:212`).

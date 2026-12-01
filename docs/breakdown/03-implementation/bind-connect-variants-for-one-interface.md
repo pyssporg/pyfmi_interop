@@ -17,7 +17,7 @@ The generator choosing a channel arrangement, and the verifier proving artifacts
 
 One interface, built twice, gives two artifacts that must meet on the wire. Role is derived from causality and may only be narrowed (`core/roles.py:24-67`), and it changes the transport direction, not the variable set (`adapter_render.py:584-586`). Channel mode then chooses which end binds — fan-out is the default — giving the four mode-by-role variants whose concrete ZMQ socket shapes, URI grammar, and resubscribe live in `INFO-014`.
 
-Mode belongs in `BuildConfig.mode`, beside `serialization` and `role`. Baked per artifact, it keeps the artifact self-describing and packaging deterministic; a runtime-selected mode is deferred, not rejected.
+Mode belongs in `BuildConfig.mode`, beside `serialization` and `role`; baking it per artifact keeps the artifact self-describing and packaging deterministic.
 
 Fan-out and fan-in are implemented in `src/transport/src/zmq_transport.cpp`, and the four variants are advertised for `zmq` alone: TCP, UDP, Unix, and loopback stay single-peer.
 

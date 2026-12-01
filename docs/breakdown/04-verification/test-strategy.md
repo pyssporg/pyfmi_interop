@@ -32,8 +32,7 @@ SysML package and carries no test dependency on `pyfmi-sysml`.
 | sysml | SysML ingestion, declared but unused here | reserved for suites that opt in |
 | slow | long native runs, an orthogonal qualifier | the same system and cpp artifacts |
 
-The `sysml` marker stays declared in `pyproject.toml`. Default gate:
-`python -m pytest -m "not slow"` plus `ctest` after the native build, on
-Python 3.11 and 3.12; the full suite is `python -m pytest`. The artifact
+Default gate: `python -m pytest -m "not slow"` plus `ctest` after the native
+build, on Python 3.11 and 3.12; the full suite is `python -m pytest`. The artifact
 interop matrix (`TEST-002`) runs at system level in the default gate.
 Goldens are compared, never regenerated in CI.
