@@ -9,11 +9,14 @@ and rates.
 
 Design rules carried by this module:
 
-* Value references are wire field ids, assigned exactly once by
-  :func:`assign_value_references`.  They are **append-only**: a published id is
-  never renumbered, reused, or repurposed.  ``0`` is reserved and never a
-  legal id; legal ids are ``1..536870911`` excluding protobuf's reserved
-  ``19000..19999`` band.
+* FMI value references are zero-based declaration order, parameters included,
+  and belong to the generated FMI interface.  Wire field ids are ``1..n`` over
+  INPUT/OUTPUT signals only, assigned exactly once by
+  :func:`assign_value_references`; parameters receive an unused field after
+  them.  Wire ids are **append-only**: a published id is never renumbered,
+  reused, or repurposed.  ``0`` is reserved and never a legal wire id; legal
+  ids are ``1..536870911`` excluding protobuf's reserved ``19000..19999``
+  band.
 * Timing is stored in seconds, never as a frequency, and is validated before
   generation so a realtime build cannot silently contain an inconsistent plan.
 * Every collection is ordered, so two runs over the same input emit
@@ -39,6 +42,14 @@ from enum import Enum
 from typing import Any, Iterable, Mapping
 
 from .channel import validate_mode
+from .delivery import (
+    DEFAULT_FILL,
+    DEFAULT_QUEUE,
+    DEFAULT_QUEUE_CAPACITY,
+    validate_fill,
+    validate_queue,
+    validate_queue_capacity,
+)
 
 __all__ = [
     "DataType",
@@ -47,12 +58,14 @@ __all__ = [
     "Signal",
     "RateGroup",
     "ModelDefinition",
+    "assign_fmi_value_references",
     "assign_value_references",
     "deterministic_guid",
     "encode_string",
     "fingerprint",
     "model_from_dict",
     "model_to_dict",
+    "FMI_VALUE_REFERENCE_MAX",
     "PROTOBUF_MAX_FIELD_NUMBER",
     "PROTOBUF_RESERVED_FIELD_RANGE",
     "REALTIME_GUID_NAMESPACE",
@@ -74,6 +87,9 @@ PROTOBUF_RESERVED_FIELD_RANGE = (19_000, 19_999)
 
 #: ``0`` is reserved and is never a legal wire field id.
 UNASSIGNED_VALUE_REFERENCE = 0
+
+#: Highest legal FMI value reference (the FMI ABI stores it as uint32).
+FMI_VALUE_REFERENCE_MAX = 0xFFFFFFFF
 
 #: String signals travel as UTF-8 encoded bytes of at most ``capacity`` bytes.
 STRING_ENCODING = "utf-8"
@@ -181,7 +197,12 @@ class Signal:
     the step loop; ``capacity`` counts UTF-8 bytes, not characters.
 
     ``value_reference`` is the wire field id.  ``0`` is reserved and rejected;
-    :func:`assign_value_references` assigns ids ``1..n``.
+    :func:`assign_value_references` assigns ids ``1..n`` to INPUT/OUTPUT
+    signals and places parameters after them.
+
+    ``fmi_value_reference`` is the FMI value reference: zero-based declaration
+    order, parameters included.  It is a second namespace and never a wire
+    field.  ``None`` lets :class:`ModelDefinition` assign the next free value.
 
     ``unit is None`` means unspecified; ``unit == ""`` means dimensionless.
     """
@@ -194,6 +215,7 @@ class Signal:
     unit: str | None = None
     initial: float | int | bool | str | None = None
     capacity: int = 0
+    fmi_value_reference: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
@@ -234,6 +256,20 @@ class Signal:
             raise ProjectionError(
                 "direction must be a Direction", signal_name=self.name
             )
+        if self.fmi_value_reference is not None:
+            if isinstance(self.fmi_value_reference, bool) or not isinstance(
+                self.fmi_value_reference, int
+            ):
+                raise ProjectionError(
+                    "fmi_value_reference must be an integer or None",
+                    signal_name=self.name,
+                )
+            if not 0 <= self.fmi_value_reference <= FMI_VALUE_REFERENCE_MAX:
+                raise ProjectionError(
+                    f"fmi_value_reference {self.fmi_value_reference} does not fit "
+                    "the FMI uint32 value reference",
+                    signal_name=self.name,
+                )
         if self.rate_hz is not None and self.rate_hz <= 0:
             raise ProjectionError("rate_hz must be > 0", signal_name=self.name)
         if not isinstance(self.capacity, int) or isinstance(self.capacity, bool):
@@ -361,8 +397,14 @@ class ModelDefinition:
     role: str | None = None
     #: Serialization backend that generated this model (``protobuf``/...).
     serialization: str | None = None
-    #: Build-time channel mode (``fan-out``/``fan-in``).
+    #: Build-time channel mode (``single``/``fan-out``/``fan-in``).
     mode: str = "fan-out"
+    #: Receiver delivery path (``latest`` or a bounded FIFO strategy).
+    queue: str = DEFAULT_QUEUE
+    #: Bound for a FIFO queue; unused by ``latest``.
+    queue_capacity: int = DEFAULT_QUEUE_CAPACITY
+    #: Gap fill strategy for a sender or a receiver with no frame.
+    fill: str = DEFAULT_FILL
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -387,6 +429,12 @@ class ModelDefinition:
             if value is not None and (not isinstance(value, str) or not value):
                 raise ValueError(f"{label} must be a non-empty string or None")
         validate_mode(self.mode)
+        validate_queue(self.queue)
+        validate_fill(self.fill)
+        validate_queue_capacity(self.queue, self.queue_capacity)
+        signals = assign_fmi_value_references(self.signals)
+        object.__setattr__(self, "signals", signals)
+        _validate_fmi_value_references(signals)
 
     @property
     def base_period_s(self) -> float | None:
@@ -504,18 +552,83 @@ class ModelDefinition:
         return replace(self, signals=assign_value_references(self.signals))
 
 
-def assign_value_references(signals: Iterable[Signal]) -> tuple[Signal, ...]:
-    """Assign gap-free wire field ids ``1..n`` in canonical signal order.
+def assign_fmi_value_references(signals: Iterable[Signal]) -> tuple[Signal, ...]:
+    """Return ``signals`` with a zero-based FMI value reference on every signal.
 
-    Call this once per model, before publishing it.  Field ids are append-only:
-    once a model version has shipped, never renumber or reuse its ids; add a
-    new schema version instead.
+    An explicit reference is kept.  A missing one receives the next free value
+    in declaration order, so a model with no explicit references is numbered
+    ``0..n-1``.  Parameters participate exactly like every other signal.
     """
 
-    ordered = tuple(sorted(signals, key=lambda item: item.name))
-    if len(ordered) > PROTOBUF_MAX_FIELD_NUMBER:
+    source = tuple(signals)
+    used = {
+        signal.fmi_value_reference
+        for signal in source
+        if signal.fmi_value_reference is not None
+    }
+    next_reference = 0
+    assigned: list[Signal] = []
+    for signal in source:
+        if signal.fmi_value_reference is None:
+            while next_reference in used:
+                next_reference += 1
+                if next_reference > FMI_VALUE_REFERENCE_MAX:
+                    raise ProjectionError(
+                        "FMI value-reference space is exhausted"
+                    )
+            used.add(next_reference)
+            signal = replace(signal, fmi_value_reference=next_reference)
+            next_reference += 1
+        assigned.append(signal)
+    return tuple(assigned)
+
+
+def _validate_fmi_value_references(signals: Iterable[Signal]) -> None:
+    seen: dict[int, str] = {}
+    for signal in signals:
+        reference = signal.fmi_value_reference
+        assert reference is not None
+        previous = seen.get(reference)
+        if previous is not None:
+            raise ProjectionError(
+                f"duplicate fmi_value_reference {reference} "
+                f"(also used by {previous!r})",
+                signal_name=signal.name,
+            )
+        seen[reference] = signal.name
+
+
+def assign_value_references(signals: Iterable[Signal]) -> tuple[Signal, ...]:
+    """Assign gap-free wire field ids ``1..n`` over INPUT/OUTPUT signals.
+
+    Wire fields are canonical name order and exclude parameters, which are
+    deployment configuration.  Parameters receive fields after the wire
+    signals; their wire field is never encoded.  Call this once per model,
+    before publishing it.  Field ids are append-only: once a model version has
+    shipped, never renumber or reuse its ids; add a new schema version instead.
+    """
+
+    source = tuple(signals)
+    wire = sorted(
+        (
+            signal
+            for signal in source
+            if signal.direction is not Direction.PARAMETER
+        ),
+        key=lambda item: item.name,
+    )
+    parameters = sorted(
+        (
+            signal
+            for signal in source
+            if signal.direction is Direction.PARAMETER
+        ),
+        key=lambda item: item.name,
+    )
+    ordered = wire + parameters
+    if len(wire) > PROTOBUF_MAX_FIELD_NUMBER:
         raise ProjectionError(
-            f"{len(ordered)} signals exceed the protobuf field-number space"
+            f"{len(wire)} wire signals exceed the protobuf field-number space"
         )
     return tuple(
         replace(signal, value_reference=index)
@@ -576,6 +689,11 @@ def model_from_dict(payload: Mapping[str, Any]) -> ModelDefinition:
             unit=item.get("unit"),
             initial=item.get("initial"),
             capacity=int(item.get("capacity", 0)),
+            fmi_value_reference=(
+                None
+                if item.get("fmi_value_reference") is None
+                else int(item["fmi_value_reference"])
+            ),
         )
         for item in payload.get("signals", ())
     )
@@ -605,6 +723,11 @@ def model_from_dict(payload: Mapping[str, Any]) -> ModelDefinition:
         role=payload.get("role"),
         serialization=payload.get("serialization"),
         mode=payload.get("mode", "fan-out"),
+        queue=payload.get("queue", DEFAULT_QUEUE),
+        queue_capacity=int(
+            payload.get("queue_capacity", DEFAULT_QUEUE_CAPACITY)
+        ),
+        fill=payload.get("fill", DEFAULT_FILL),
     )
 
 

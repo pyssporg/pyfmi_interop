@@ -2,7 +2,8 @@
 
 The registry is the seam the CLI and the generator use.  Importing this module
 registers the three built-in backends exactly once; third-party code may add
-more with :func:`~.registry.register`.
+more with :func:`~.registry.register`.  ``opaque`` is known but unsupported as
+a runtime wire contract: it emits ``wire.json`` and no codec.
 """
 
 from __future__ import annotations

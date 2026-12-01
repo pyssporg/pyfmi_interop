@@ -1,7 +1,7 @@
 # Wire envelope (v2)
 
-`pyfmi_interop.wire` defines the framing around a caller-defined payload: a fixed
-56-byte header, a payload, and two CRC32 checks. The payload schema and its
+`pyfmi_interop.core.wire` defines the framing around a caller-defined payload: a
+fixed 56-byte header, a payload, and two CRC32 checks. The payload schema and its
 generated bindings are a separate contract; this module never parses the
 payload and has no protobuf dependency.
 
@@ -16,7 +16,7 @@ payload and has no protobuf dependency.
 ## Transport boundary
 
 A frame is transport-independent bytes. Byte transports (`loopback`, `udp`,
-`tcp`, `unix`) carry whole frames; see [Transport seam](#transport-seam).
+`tcp`, `unix`, `zmq`) carry whole frames; see [Transport seam](#transport-seam).
 Discovery, medium, and protocol semantics belong elsewhere and never change the
 envelope.
 
@@ -68,8 +68,8 @@ the receiver can reject a mismatched serializer before parsing:
 
 | Value | Name | Meaning |
 | ---: | --- | --- |
-| 0 | `opaque` | caller-defined bytes; raw/legacy mode, with no supported generated backend |
-| 1 | `protobuf` | a `<Model>Payload` protobuf message; the `protobuf` backend |
+| 0 | `opaque` | caller-defined bytes; raw/legacy tag, with no supported generated backend |
+| 1 | `protobuf` | a generated protobuf payload message named from the model interface; the `protobuf` backend |
 | 2 | `packed` | the deterministic little-endian packed layout; the `packed` backend |
 
 The tag is exposed on the decoded frame (`DecodedFrame.header.payload_format`
@@ -104,25 +104,28 @@ The layout is intentionally incompatible. A v1 reader sees wire version `2`
 at offset 4 and raises `UnsupportedWireVersion`; it never misreads a v2 frame
 as v1. A v2 reader likewise rejects a v1 frame (`wire version 1 is not
 supported (expected 2)`). There is no dual-version decoder: both codec
-implementations must be upgraded together, and neither is a runtime endpoint. The `model_id` domain separator moved to v2 with the same
-bump, so a v1 identity and a v2 identity can never be confused.
+implementations must be upgraded together, and neither is a runtime endpoint.
+The model-id domain separator moved to v3 independently of the wire version, so
+a v2 identity and a v3 identity can never be confused.
 
 ## Model id derivation
 
 `model_id(model)` returns the first 8 bytes of SHA-256 over this exact byte
-sequence (the domain separator is `model-id.v2`):
+sequence (the domain separator is `model-id.v3`):
 
-1. the domain separator `b"pyfmi_interop.model-id.v2\x00"`;
+1. the domain separator `b"pyfmi_interop.model-id.v3\x00"`;
 2. `model.name` encoded as UTF-8, followed by one NUL byte (`b"\x00"`);
-3. for each signal ordered by `(value_reference, name)`, one record:
-   `value_reference` as uint32 little-endian, then `DataType.number` as uint8
-   (`struct.pack("<IB", ...)`).
+3. for each **wire** signal ordered by `(fmi_value_reference, name)`, one
+   record: the signal name encoded as UTF-8 followed by one NUL byte, the
+   direction number as uint8, the FMI value reference as uint32 little-endian,
+   and `DataType.number` as uint8.
 
-The identity is the wire interface and nothing else. Direction, names other
-than the model name, units, rates, capacities, initial values, and the step size
-are **not** part of the id. Adding, removing, renumbering, or retyping a signal
-or changing the model name changes the id; changing a step size or a declared
-rate does not.
+Parameters and addon outputs are excluded. The identity therefore covers the
+model name and every wire signal's name, direction, FMI value reference, and
+data type. A rename, direction change, renumbering, or retype changes the id;
+units, rates, string capacities, initial values, and the step size do not. A
+parameter change that shifts a wire signal's FMI value reference does move the
+id.
 
 ## CRC-32 definition
 
@@ -166,14 +169,15 @@ All derive from `WireError`; `decode` never raises a bare `struct.error`.
 
 ## Worked example
 
-Model `demo`, step size `0.01`, signals `alpha` (id 1, real/output) and `beta`
-(id 2, integer/input). Instance 7, sequence 42, timestamp
-`1_700_000_000_000_000_000` ns, payload format opaque (the encoder default), payload `b"hello"`:
+Model `demo`, step size `0.01`, signals `alpha` (id 1, real/output, FMI value
+reference 0) and `beta` (id 2, integer/input, FMI value reference 1). Instance
+7, sequence 42, timestamp `1_700_000_000_000_000_000` ns, payload format opaque
+(the encoder default), payload `b"hello"`:
 
 ```
-50464d49 0200 3800 d6b64a33d05b491b
+50464d49 0200 3800 65f40c247ce0886b
 07000000 2a00000000000000 00002a36fe9c9717
-05000000 86a61036 0000 0000 00000000 630bef06
+05000000 86a61036 0000 0000 00000000 69f7a700
 68656c6c6f
 ```
 
@@ -182,7 +186,7 @@ Model `demo`, step size `0.01`, signals `alpha` (id 1, real/output) and `beta`
 | `50464d49` | magic | `PFMI` |
 | `0200` | wire version | 2 |
 | `3800` | header size | 56 (0x38) |
-| `d6b64a33d05b491b` | model id | derived, see above |
+| `65f40c247ce0886b` | model id | derived, see above |
 | `07000000` | instance | 7 |
 | `2a00000000000000` | sequence | 42 |
 | `00002a36fe9c9717` | timestamp | 1 700 000 000 000 000 000 ns |
@@ -191,13 +195,13 @@ Model `demo`, step size `0.01`, signals `alpha` (id 1, real/output) and `beta`
 | `0000` | payload format | opaque |
 | `0000` | flags | 0 |
 | `00000000` | reserved | 0 |
-| `630bef06` | header CRC32 | over bytes `0..51` |
+| `69f7a700` | header CRC32 | over bytes `0..51` |
 | `68656c6c6f` | payload | `hello` |
 
 Empty payload for the same model and header values (format opaque):
 
 ```
-50464d4902003800d6b64a33d05b491b070000002a0000000000000000002a36fe9c97170000000000000000000000000000000000ce540190
+50464d490200380065f40c247ce0886b070000002a0000000000000000002a36fe9c971700000000000000000000000000000000c4a84996
 ```
 
 ## Transport seam
@@ -215,6 +219,7 @@ public:
     virtual void finalize();
     virtual bool send(ByteSpan frame) = 0;
     virtual std::optional<std::vector<std::byte>> receive() = 0;
+    virtual void receive_available(std::vector<std::vector<std::byte>>& out);
     virtual TransportStats stats() const;
 };
 ```
@@ -223,9 +228,11 @@ public:
 
 `send` returns false when the frame could not be accepted (the socket would
 block, or no peer is known yet); the caller skips the frame. `receive` returns
-the newest queued frame, discards older ones, and counts them as
-`dropped_stale`; it never queues unboundedly. A backend that cannot honour its
-configuration throws `TransportError` from `initialize`.
+the oldest queued frame and leaves younger frames queued; it never discards a
+queued frame. The runtime delivery strategy decides whether to apply the newest
+frame (`latest`), apply one oldest frame per step (FIFO), or drop according to
+the queue policy. A backend that cannot honour its configuration throws
+`TransportError` from `initialize`.
 
 ### URI grammar
 
@@ -237,7 +244,7 @@ udp://<local-host>:<port>[?peer=<host>:<port>]
 tcp://<local-host>:<port>[?peer=<host>:<port>]
 unix:///abs/path.sock[?peer=/abs/peer.sock]
 unix://@name[?peer=@peer]
-zmq://<local-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>
+zmq://<local-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=single|fan-out|fan-in&topic=<16 hex>
 ```
 
 `?` starts the first query option and `&` separates later options, so a `zmq`
@@ -245,9 +252,9 @@ URI with no peer uses `?role=...&mode=...&topic=...`.
 
 * `<port>` is decimal; `0` asks the OS for an ephemeral port.
 * UDP: one datagram is one frame. Frames larger than 65507 bytes are rejected
-  with `TransportError`; `SO_RCVBUF` is maximized and receive drains to the
-  newest datagram. Without `peer=`, the backend sends to the last observed
-  sender.
+  with `TransportError`; `SO_RCVBUF` is maximized and receive drains to its
+  internal queue in arrival order. Without `peer=`, the backend sends to the
+  last observed sender.
 * Unix: `AF_UNIX` + `SOCK_DGRAM`, one datagram per frame, with the same
   send/receive and size rules as UDP (no stream framing). A pathname must be
   absolute; an abstract name starts with `@` and occupies the kernel namespace
@@ -265,24 +272,26 @@ URI with no peer uses `?role=...&mode=...&topic=...`.
 * ZeroMQ: `zmq` is the fifth backend. `role`, `mode`, and `topic` are channel
   metadata baked in at build time by the generator or facade, not user
   parameters, and are invalid on non-`zmq` schemes; `topic` is the 8-byte
-  `wire.model_id` written as 16 lowercase hex characters. In `fan-out` the
-  sender (and adapter) PUB-binds and the receiver SUB-connects; in `fan-in` the
-  sender PUB-connects and the receiver XSUB-binds and resends its subscription
-  on connect. A local end takes `local_address`, a peer end `peer_address`. One ZMQ message is the multipart pair `[8-byte topic frame,
-  unchanged wire frame]`; sending is non-blocking and latest-wins, and no
-  backend reads a clock.
+  `wire.model_id` written as 16 lowercase hex characters. In `single` and
+  `fan-out` the sender (and adapter) PUB-binds and the receiver SUB-connects;
+  in `fan-in` the sender PUB-connects and the receiver XSUB-binds and resends
+  its subscription on connect. A local end takes `local_address`, a peer end
+  takes `peer_address`. One ZMQ message is the multipart pair `[8-byte topic
+  frame, unchanged wire frame]`; sending is non-blocking, and no backend reads
+  a clock.
 * IPv6 literals use brackets (`[::1]:port`); the POSIX reference backend
   currently implements IPv4 sockets.
 
 Transport configuration comes only from build-time metadata (role, mode,
 serialization, model-id topic, generated parameter lookup) and the FMU
 parameter interface (`transport`, `local_address`, `peer_address`,
-causality=parameter, variability=fixed, initial=exact). The process environment
-is never read. A missing or empty `transport` value for a non-`none` role is an
-error at `fmi2ExitInitializationMode`, never a loopback default. `none` is not
-a backend; a model whose role is `none` never opens a transport. Endpoints stay
-out of SSD/SSP so the SSP remains portable, and the SSV parameter set supplies
-runtime values.
+`failure_strategy`, causality=parameter, variability=fixed, initial=exact). The
+process environment is never read. A missing or empty `transport` value for a
+non-`none` role is an error at `fmi2ExitInitializationMode`, never a loopback
+default. `none` is not a backend; a model whose role is `none` never opens a
+transport. Endpoints stay out of SSD/SSP so the SSP remains portable, and the
+SSV parameter set supplies runtime values. Addon outputs such as `queue_depth`
+are not transport parameters.
 
 ### Registry
 
@@ -306,32 +315,37 @@ keep its registration objects.
 | Counter | Meaning |
 | --- | --- |
 | `frames_sent` | frames fully handed to the OS |
-| `frames_received` | frames returned by `receive()` |
+| `frames_received` | frames returned by `receive()` or `receive_available()` |
 | `crc_errors` | frames dropped for a header or payload CRC failure |
 | `format_errors` | frames dropped for an unknown tag, a serializer mismatch, or a bad payload |
 | `model_id_mismatches` | frames dropped because the model id does not match |
-| `dropped_stale` | older queued frames discarded in favour of a newer one |
+| `dropped_stale` | reserved; the current backends never discard a queued frame, so it stays `0` |
 
 The byte backends own the queue counters. `crc_errors`, `format_errors`, and
 `model_id_mismatches` are recorded by the consumer (the FMI facade) after it
 validates a received envelope; `record_crc_error()`, `record_format_error()`,
 and `record_model_id_mismatch()` update them without changing the ABI.
 
-### Roles and serialization
+### Roles, delivery, and serialization
 
-The generated model reports its role, channel mode, and codec through the
-optional `WireModelCodec` interface
+The generated model reports its role, channel mode, queue and fill strategy, and
+codec through the optional `WireModelCodec` interface
 (`src/runtime/include/pyfmi_interop/runtime/model_runtime.hpp`):
 
 ```cpp
 enum class TransportRole { None, Sender, Receiver, Adapter };
-enum class ChannelMode { FanOut, FanIn };
+enum class ChannelMode { Single, FanOut, FanIn };
+enum class QueueStrategy { Latest, FifoDropOldest, FifoDropNewest, FifoError };
+enum class FillStrategy { LastValid, Null, Start, Error };
 
 class WireModelCodec {
     virtual TransportRole transport_role() const = 0;
     virtual ChannelMode channel_mode() const noexcept { return ChannelMode::FanOut; }
+    virtual QueueStrategy queue_strategy() const noexcept { return QueueStrategy::Latest; }
+    virtual std::uint32_t queue_capacity() const noexcept { return 0; }
+    virtual FillStrategy fill_strategy() const noexcept { return FillStrategy::LastValid; }
     virtual wire::PayloadFormat payload_format() const = 0;
-    virtual bool wire_model_id(std::array<std::uint8_t, 8>& out) const = 0;
+    virtual bool wire_model_id(std::array<std::uint8_t, wire::kModelIdSize>& out) const = 0;
     virtual bool encode_wire_payload(std::string&, std::string&) const = 0;
     virtual bool decode_wire_payload(std::string_view, std::string&) = 0;
 };
@@ -342,23 +356,22 @@ class WireModelCodec {
 The backend is chosen when the model is generated (`--serialization`), and the
 generated codec returns that backend's format id: `protobuf` → `1`, `packed` →
 `2`. Format `0` is the raw/opaque tag and has no supported generated backend.
-No environment variable selects the serializer. On the
-legacy `interop` FMI layer the CMake wire mode (`PYFMI_INTEROP_WIRE`) still
-gates whether the protobuf codec translation unit is compiled; the generated
-adapter compiles the codec its backend emits and does not depend on that mode.
+No environment variable selects the serializer.
 
 `fmi2DoStep` then runs:
 
 | Role | Order |
 | --- | --- |
-| `none` | step only (exactly the pre-transport behaviour) |
-| `sender` | step → encode output values → frame → send (skipped if it would block) |
-| `receiver` | receive newest → validate model id and payload format → apply input values → step; when no frame arrives, the previous input values stay |
+| `none` | step only |
+| `sender` | step → apply fill if there was no set-value call → encode output values → frame → send (skipped if it would block) |
+| `receiver` | drain the transport → apply newest (`latest`) or one oldest (FIFO) → apply fill on a gap → step; a queue receiver updates `queue_depth` |
 | `adapter` | receive → apply → step → publish → send |
 
 A frame with a bad CRC, a mismatched model id, a mismatched serializer, or a
-payload the codec rejects is dropped and counted; the step continues with the
-previous input values rather than failing or injecting NaN.
+payload the codec rejects is dropped and counted. Under `best-effort` the step
+continues with the previous input values; under `strict` the step fails.
+`latest` keep behavior, FIFO overflow behavior, and fill `error` are fatal under
+both strategies.
 
 ## Schema bundle
 
@@ -368,7 +381,7 @@ under `binaries/<platform>/`:
 | Artifact | Shipped by | Purpose |
 | --- | --- | --- |
 | `<Model>.proto` | `protobuf` | proto3 payload schema; field numbers are the wire field numbers verbatim |
-| `wire.json` | every backend | JSON descriptor of the model, its derived model id, and every signal |
+| `wire.json` | every backend | JSON descriptor of the model, its derived model id, and every wire signal |
 
 The bundle is a pure projection of the model. Artifacts are emitted
 byte-identically on repeated runs: JSON keys are sorted, floats use the
@@ -379,41 +392,43 @@ same 8-byte id the envelope carries), step size when the model has one,
 `payload_message`, and `proto_package`, followed by the ordered `signals`
 list. Role, mode, and topic are channel metadata baked into the transport URI;
 they are not wire fields and never appear in `wire.json`.
-The legacy `interop` layer orders signals by `(value_reference, name)`
-and writes each entry as `{id, name, field, wire, data_type, direction,
-rate_hz, unit, capacity}` plus `rate_groups`; `id` is the FMI value reference.
-The adapter layer orders signals by name with fields `1..n` and
-writes each entry as `{field, value_reference, name, wire, data_type,
-direction, rate_hz, unit, capacity}` plus a separate `parameters` list,
-because parameters are FMI variables without wire fields.
+
+Signals are ordered by wire field. Each entry is
+`{id, name, field, wire, data_type, direction, rate_hz, unit, capacity}`;
+`id` is the wire field (`1..n` over INPUT/OUTPUT signals in canonical name
+order), `field` is the backend identifier, and `wire` is the endpoint
+direction. Parameters and addon outputs never appear. The FMI value references
+are a separate namespace and live in `modelDescription.xml`, not in
+`wire.json`.
 
 The `.proto` declares `package pyfmi_interop.wire;`, a shared `Value` message
 with a `oneof kind` (`double real`, `sint64 integer`, `bool boolean`,
 `bytes string`), and one payload message per model. Each payload field uses the
-signal's wire field number, so ids are never renumbered and gaps stay
-gaps on the legacy layer; adapter fields are contiguous `1..n`. The message
-reserves protobuf's internal range `19000 to 19999`; it does
-not reserve the gaps between used ids. Each field carries a comment with the
-signal name, type, direction, rate (base or Hz), unit (or `unspecified` /
-`dimensionless`), and string capacity in bytes.
+signal's wire field number, so fields are contiguous `1..n`. The message
+reserves protobuf's internal range `19000 to 19999`. Each field carries a
+comment with the signal name, type, direction, rate (base or Hz), unit (or
+`unspecified` / `dimensionless`), and string capacity in bytes.
+
+The packed payload is different: it concatenates wire signals in FMI
+value-reference order with no tags or padding. A peer that uses `packed` must
+reproduce that order and the per-type layout; a peer that uses `protobuf` reads
+the shipped schema and maps field numbers to wire fields.
 
 A third-party decoder needs only the packaged files: read `<Model>.proto` (or
 compile it once) to learn the payload message name and field numbers, then read
 `wire.json` to map each field id to its name, type, direction, rate, unit, and
-string capacity. No Python package, SysML model, or IR file is required. The
-`.proto` is a shipped artifact: a `raw` build never needs `protoc`, while a
-`protobuf` build consumes the same emitted file at configure/build time (see
-below). A signal that cannot be projected (an illegal protobuf field
-identifier, a duplicate id, a non-finite number) raises `ProjectionError`
-during packaging; it is never silently dropped.
+string capacity. No Python package, SysML model, or IR file is required. A
+signal that cannot be projected (an illegal protobuf field identifier, a
+duplicate id, a non-finite number) raises `ProjectionError` during packaging;
+it is never silently dropped.
 
 ## C++ end
 
 The C++ implementation matches Python byte for byte. It uses the same
 `<4sHH8sIQQIIHHI` field order and widths, little-endian integers, `crc32` with
 the reflected IEEE 802.3 polynomial and init/xorout `0xFFFFFFFF`, the same
-model-id domain separator and `<d`/`<IB` record layout, magic `PFMI`, version
-`2`, and header size `56`. The CRC over `"123456789"` is `0xCBF43926`.
+model-id domain separator and record layout, magic `PFMI`, version `2`, and
+header size `56`. The CRC over `"123456789"` is `0xCBF43926`.
 
 ### Runtime files
 
@@ -442,61 +457,7 @@ truncation, magic, version, header size, payload format, flags/reserved, header
 CRC32, declared length, trailing bytes, payload CRC32.
 
 The model id is derived with a small portable SHA-256 over the documented input.
-The C++ `model_id` reproduces the Python digest for `demo`
-(`d6b64a33d05b491b`) and `demo_model` (`068406171f053c51`); this parity is
-asserted in `src/runtime/tests/test_wire.cpp`.
-
-### Wire mode option
-
-`PYFMI_INTEROP_WIRE` is a string cache variable with values `protobuf` and
-`raw`. When it is empty (the default) CMake selects `protobuf` if libprotobuf
-and `protoc` are found, otherwise `raw`, and prints the choice. The resolved
-value is exposed as:
-
-* the `PYFMI_INTEROP_WIRE_MODE` cache variable;
-* the `PYFMI_INTEROP_WIRE_MODE` target property;
-* the public compile definition `PYFMI_INTEROP_WIRE_PROTOBUF=1` or
-  `PYFMI_INTEROP_WIRE_RAW=1`.
-
-The logic lives in `cmake/wire.cmake` and is included by the top-level
-`CMakeLists.txt` and by every generated model project. `protobuf` requires
-libprotobuf and `protoc`; selecting it without them is a configure error rather
-than a silent fallback. `raw` is fully supported and keeps the envelope
-payload-agnostic: caller bytes are carried unchanged with payload format `0`.
-This mode governs the native runtime and the legacy `interop` FMI layer; the
-adapter selects its codec at generation with `--serialization`
-(`protobuf` or `packed`); `opaque` is not a supported generated backend. It does
-not branch on the mode.
-
-### Build both modes
-
-```bash
-cmake -S . -B build -DPYFMI_INTEROP_WIRE=protobuf
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-
-cmake -S . -B build-raw -DPYFMI_INTEROP_WIRE=raw
-cmake --build build-raw -j
-ctest --test-dir build-raw --output-on-failure
-```
-
-In `protobuf` mode a generated model compiles its emitted `<Model>.proto` with
-`protoc` into a `<model>_proto` static target and compiles `model_wire.cpp`.
-That translation unit maps the typed signal members to and from the generated
-`<Model>Payload` through the protobuf reflection API; the runtime never
-hand-rolls protobuf bytes. It also exposes `encode_wire_frame` /
-`decode_wire_frame`, which wrap the payload in the runtime envelope. In `raw`
-mode `model_wire.cpp` is not compiled.
-
-The generated project also builds `wire_conformance`, which prints the hex of
-one frame encoded from the reset state. `tests/test_wire_conformance.py` builds
-the same model, encodes the equivalent payload with the Python protobuf
-runtime, and asserts the two frames are byte-identical, for example:
-
-```text
-50464d49020038000d82b76145f42ca2
-070000002a0000000000000000002a36fe9c9717
-24000000a3cc6f060100000000000000
-428ddc7e
-0a0909000000000000f83f1204220268691a021801220210042a09090000000000000000
-```
+Python pins the `demo` vector at `65f40c247ce0886b`
+(`tests/core/test_wire.py`); the C++ implementation reproduces the same v3
+record layout, and `src/runtime/tests/test_wire.cpp` pins its own
+`demo_model` signal set at `21f94b8ffcd8e1d8`.

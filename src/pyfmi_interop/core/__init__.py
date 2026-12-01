@@ -21,6 +21,7 @@ from .adapter import (
     wire_model_from_adapter_json,
     write_adapter_tree,
 )
+from .addons import ADDON_BASE, ADDON_OUTPUTS, NEXT_ADDON_VALUE_REFERENCE, addons_for
 from .attributes import (
     DEFAULT_STEP_SIZE_S,
     DEFAULT_STRING_CAPACITY,
@@ -38,6 +39,13 @@ from .attributes import (
 )
 from .builder import build_model
 from .codegen import generate_model
+from .delivery import (
+    DEFAULT_FILL,
+    DEFAULT_QUEUE,
+    DEFAULT_QUEUE_CAPACITY,
+    FILL_STRATEGIES,
+    QUEUE_STRATEGIES,
+)
 from .ir import (
     DataType,
     Direction,
@@ -48,12 +56,29 @@ from .ir import (
 )
 from .packaging import package_fmu
 from .pipeline import Compilation, compile_model
+from .runtime_parameters import (
+    FAILURE_STRATEGY_DEFAULT,
+    FAILURE_STRATEGY_NAME,
+    add_runtime_parameters,
+)
 from .spec import BuildConfig, ModelSpec
 
 __all__ = [
+    "ADDON_BASE",
+    "ADDON_OUTPUTS",
     "AdapterModel",
     "AdapterSignal",
     "BuildConfig",
+    "DEFAULT_FILL",
+    "DEFAULT_QUEUE",
+    "DEFAULT_QUEUE_CAPACITY",
+    "FAILURE_STRATEGY_DEFAULT",
+    "FAILURE_STRATEGY_NAME",
+    "FILL_STRATEGIES",
+    "NEXT_ADDON_VALUE_REFERENCE",
+    "QUEUE_STRATEGIES",
+    "add_runtime_parameters",
+    "addons_for",
     "Compilation",
     "DEFAULT_STEP_SIZE_S",
     "DEFAULT_STRING_CAPACITY",

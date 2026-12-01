@@ -262,7 +262,7 @@ std::array<std::uint8_t, kModelIdSize> model_id(
     std::string_view name,
     const std::vector<ModelIdSignal>& signals) {
     std::vector<std::uint8_t> input;
-    static constexpr char domain[] = "pyfmi_interop.model-id.v2";
+    static constexpr char domain[] = "pyfmi_interop.model-id.v3";
     input.insert(input.end(), domain, domain + sizeof(domain));  // includes the NUL
     input.insert(input.end(), name.begin(), name.end());
     input.push_back(0x00u);
@@ -270,9 +270,15 @@ std::array<std::uint8_t, kModelIdSize> model_id(
     std::vector<ModelIdSignal> ordered = signals;
     std::sort(ordered.begin(), ordered.end(),
               [](const ModelIdSignal& left, const ModelIdSignal& right) {
-                  return left.value_reference < right.value_reference;
+                  if (left.value_reference != right.value_reference) {
+                      return left.value_reference < right.value_reference;
+                  }
+                  return left.name < right.name;
               });
     for (const ModelIdSignal& signal : ordered) {
+        input.insert(input.end(), signal.name.begin(), signal.name.end());
+        input.push_back(0x00u);
+        input.push_back(signal.direction);
         input.push_back(static_cast<std::uint8_t>(signal.value_reference & 0xFFu));
         input.push_back(static_cast<std::uint8_t>((signal.value_reference >> 8u) & 0xFFu));
         input.push_back(static_cast<std::uint8_t>((signal.value_reference >> 16u) & 0xFFu));

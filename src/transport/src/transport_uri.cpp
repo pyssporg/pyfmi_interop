@@ -110,9 +110,16 @@ void validate_role(const std::string& value) {
 }
 
 void validate_mode(const std::string& value) {
-    if (value != "fan-out" && value != "fan-in") {
+    if (value != "single" && value != "fan-out" && value != "fan-in") {
         throw TransportError("transport URI: mode '" + value +
-                             "' must be fan-out or fan-in");
+                             "' must be single, fan-out or fan-in");
+    }
+}
+
+void validate_owner(const std::string& value) {
+    if (value != "local" && value != "peer") {
+        throw TransportError("transport URI: owner '" + value +
+                             "' must be local or peer");
     }
 }
 
@@ -237,6 +244,13 @@ Uri parse_uri(std::string_view uri) {
                     }
                     validate_mode(value);
                     parsed.mode = value;
+                } else if (key == "owner") {
+                    if (parsed.scheme != "zmq") {
+                        throw TransportError("transport URI: option '" + key +
+                                             "' is only valid for zmq");
+                    }
+                    validate_owner(value);
+                    parsed.owner = value;
                 } else {
                     throw TransportError("transport URI: unknown option '" + key + "'");
                 }

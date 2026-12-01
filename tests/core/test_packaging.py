@@ -87,8 +87,8 @@ def test_schema_bundle_lands_next_to_the_binary(tmp_path):
         proto = archive.read(f"binaries/{platform}/demo_model.proto").decode("utf-8")
         descriptor = archive.read(f"binaries/{platform}/wire.json").decode("utf-8")
 
-    assert proto == render_proto(model)
-    assert descriptor == render_wire_json(model)
+    assert proto == render_proto(model.with_value_references())
+    assert descriptor == render_wire_json(model.with_value_references())
     assert (model_dir / "model.json").is_file()
 
 
@@ -134,10 +134,17 @@ def test_model_description_is_valid_fmi2(tmp_path):
         variable.attrib["name"]: variable
         for variable in root.findall("./ModelVariables/ScalarVariable")
     }
-    assert set(variables) == {"speed", "setpoint", "label", "enable", "mode"}
+    assert set(variables) == {
+        "speed",
+        "setpoint",
+        "label",
+        "enable",
+        "mode",
+        "failure_strategy",
+    }
     assert variables["speed"].attrib["causality"] == "output"
     assert variables["speed"].attrib["variability"] == "continuous"
-    assert variables["speed"].attrib["valueReference"] == "1"
+    assert variables["speed"].attrib["valueReference"] == "0"
     assert variables["speed"].find("Real").attrib == {"unit": "m/s", "start": "1.5"}
     assert variables["setpoint"].attrib["causality"] == "input"
     assert variables["label"].find("String").attrib["start"] == "hi"
@@ -147,13 +154,16 @@ def test_model_description_is_valid_fmi2(tmp_path):
     assert variables["mode"].attrib["causality"] == "parameter"
     assert variables["mode"].attrib["variability"] == "fixed"
     assert variables["mode"].find("Integer").attrib["start"] == "2"
+    assert variables["failure_strategy"].attrib["causality"] == "parameter"
+    assert variables["failure_strategy"].attrib["variability"] == "fixed"
+    assert variables["failure_strategy"].find("String").attrib["start"] == "best-effort"
 
     experiment = root.find("DefaultExperiment")
     assert experiment is not None
     assert experiment.attrib["stepSize"] == "0.01"
 
     outputs = root.findall("./ModelStructure/Outputs/Unknown")
-    assert [item.attrib["index"] for item in outputs] == ["1", "2"]
+    assert [item.attrib["index"] for item in outputs] == ["1", "3"]
 
 
 def test_adapter_description_has_no_default_experiment(tmp_path):
@@ -182,11 +192,12 @@ def test_packaged_parameter_block_is_fixed_and_carries_authored_starts(tmp_path)
         for variable in root.findall("./ModelVariables/ScalarVariable")
         if variable.attrib["causality"] == "parameter"
     }
-    assert set(variables) == {"enable", "mode"}
+    assert set(variables) == {"enable", "mode", "failure_strategy"}
     for variable in variables.values():
         assert variable.attrib["variability"] == "fixed"
     assert variables["enable"].find("Boolean").attrib["start"] == "true"
     assert variables["mode"].find("Integer").attrib["start"] == "2"
+    assert variables["failure_strategy"].find("String").attrib["start"] == "best-effort"
 
 
 def test_runtime_and_model_resources(tmp_path):
@@ -227,8 +238,7 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
         "transport",
         "local_address",
         "peer_address",
-        "queue_depth",
-        "deadline_s",
+        "failure_strategy",
     ]
     assert transport["role"] == packed_model["role"]
     assert transport["mode"] == "fan-out"
@@ -272,28 +282,26 @@ def test_fan_in_transport_examples_bind_on_the_receiver(tmp_path):
     )
 
 
-def test_packed_and_opaque_fmus_ship_only_their_own_schema(tmp_path):
-    for name, format_id in (("packed", 2), ("opaque", 0)):
-        model = make_model()
-        model = replace(model, serialization=name, role="adapter")
-        model_dir = generate_model(
-            model, tmp_path / f"gen-{name}", BuildConfig(serialization=name)
-        )
-        library = tmp_path / f"libdemo_model_{name}.so"
-        library.write_bytes(b"fake")
-        destination = package_fmu(
-            model_dir, library, tmp_path / f"{name}.fmu", model=model
-        )
+def test_packed_fmu_ships_only_its_own_schema(tmp_path):
+    model = replace(make_model(), serialization="packed", role="adapter")
+    model_dir = generate_model(
+        model, tmp_path / "gen-packed", BuildConfig(serialization="packed")
+    )
+    library = tmp_path / "libdemo_model_packed.so"
+    library.write_bytes(b"fake")
+    destination = package_fmu(
+        model_dir, library, tmp_path / "packed.fmu", model=model
+    )
 
-        with ZipFile(destination) as archive:
-            names = archive.namelist()
-            runtime = json.loads(archive.read("resources/runtime.json"))
+    with ZipFile(destination) as archive:
+        names = archive.namelist()
+        runtime = json.loads(archive.read("resources/runtime.json"))
 
-        platform = platform_binary_dir()
-        assert f"binaries/{platform}/wire.json" in names
-        assert f"binaries/{platform}/demo_model.proto" not in names
-        assert runtime["serialization"] == name
-        assert runtime["format_id"] == format_id
+    platform = platform_binary_dir()
+    assert f"binaries/{platform}/wire.json" in names
+    assert f"binaries/{platform}/demo_model.proto" not in names
+    assert runtime["serialization"] == "packed"
+    assert runtime["format_id"] == 2
 
 
 def test_missing_library_is_rejected(tmp_path):

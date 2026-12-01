@@ -97,16 +97,18 @@ struct DecodeResult {
     explicit operator bool() const noexcept { return !error; }
 };
 
-// One record of the model-id digest input: `value_reference` as uint32
-// little-endian followed by `data_type` as uint8.
+// One record of the model-id digest input: name bytes + NUL, direction as
+// uint8, value reference as uint32 little-endian, and data type as uint8.
 struct ModelIdSignal {
+    std::string name;
+    std::uint8_t direction = 0;
     std::uint32_t value_reference = 0;
     std::uint8_t data_type = 0;
 };
 
 // Derived interface identity: first 8 bytes of SHA-256 over the domain
-// separator, model name + NUL, then one record per signal ordered by value
-// reference.  Timing is not part of the identity.
+// separator, model name + NUL, then one record per wire signal ordered by
+// (value reference, name).  Timing is not part of the identity.
 std::array<std::uint8_t, kModelIdSize> model_id(
     std::string_view name,
     const std::vector<ModelIdSignal>& signals);

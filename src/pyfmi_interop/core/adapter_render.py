@@ -15,7 +15,11 @@ from typing import Any
 from .adapter_model import AdapterModel, AdapterSignal
 from .ir import DataType, Direction, ModelDefinition, Signal, fingerprint
 from .serialization import get as get_serialization
-from .serialization.naming import message_identifier, wire_direction
+from .serialization.naming import (
+    message_identifier,
+    model_id_records,
+    wire_direction,
+)
 from .wire import model_id
 
 __all__ = [
@@ -103,6 +107,7 @@ def adapter_model_json(adapter: AdapterModel) -> bytes:
                 "name": item.name,
                 "value_reference": item.value_reference,
                 "field": item.field,
+                "fmi_value_reference": item.value_reference,
                 "data_type": item.data_type.value,
                 "direction": item.direction.value,
                 "member": item.member,
@@ -146,6 +151,9 @@ def wire_model_from_adapter_json(payload: Any) -> ModelDefinition:
             unit=item.get("unit"),
             initial=item.get("initial"),
             capacity=int(item.get("capacity", 0)),
+            fmi_value_reference=int(
+                item.get("fmi_value_reference", item["value_reference"])
+            ),
         )
         for item in payload["signals"]
         if item.get("field") is not None
@@ -266,7 +274,10 @@ bool read_bool(std::string_view payload, std::size_t& offset, bool& out) {
 
 def _packed_encode(adapter: AdapterModel) -> str:
     lines = []
-    for signal in adapter.wire_signals:
+    for signal in sorted(
+        adapter.wire_signals,
+        key=lambda item: (item.value_reference, item.name),
+    ):
         member = f"model.{signal.member}"
         if signal.data_type is DataType.REAL:
             lines.append(f"    append_double(payload, {member});")
@@ -276,20 +287,23 @@ def _packed_encode(adapter: AdapterModel) -> str:
             lines.append(f"    append_bool(payload, {member});")
         else:
             lines.append(
-                f"    const std::string text_{signal.field} =\n"
+                f"    const std::string text_{signal.value_reference} =\n"
                 f"        {member} != nullptr ? std::string({member}) : std::string();\n"
                 f"    append_u32(payload, static_cast<std::uint32_t>(\n"
-                f"        text_{signal.field}.size()));\n"
-                f"    payload.append(text_{signal.field});"
+                f"        text_{signal.value_reference}.size()));\n"
+                f"    payload.append(text_{signal.value_reference});"
             )
     return "\n".join(lines) if lines else "    (void)model;"
 
 
 def _packed_decode(adapter: AdapterModel) -> str:
     lines = []
-    for signal in adapter.wire_signals:
+    for signal in sorted(
+        adapter.wire_signals,
+        key=lambda item: (item.value_reference, item.name),
+    ):
         member = f"model.{signal.member}"
-        field = signal.field
+        field = signal.value_reference
         if signal.data_type is DataType.REAL:
             lines.append(
                 f"    double value_{field} = 0.0;\n"
@@ -516,10 +530,7 @@ def render_adapter_hooks(adapter: AdapterModel) -> str:
     message = "pyfmi_interop::wire::" + message_identifier(
         adapter.wire_model.interface or adapter.wire_model.name
     )
-    records = ", ".join(
-        f"{{{signal.field}u, {_type_number(signal)}u}}"
-        for signal in adapter.wire_signals
-    )
+    records = model_id_records(adapter.wire_model)
     string_members = "\n".join(
         f"    std::string {_signal_state_name(signal)};"
         for signal in adapter.wire_signals

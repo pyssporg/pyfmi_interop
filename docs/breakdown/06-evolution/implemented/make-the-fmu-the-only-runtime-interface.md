@@ -17,7 +17,7 @@ The maintainer auditing whether the FMU is now the only runtime interface uses t
 
 **Question:** can the generated FMU replace every runtime client, leaving Python as the build path only?
 
-Landed: the intent and the boundary now make the FMU the runtime interface (`CP-004`); `role` left the codec signature and `wire.json`; the `zmq` backend consumes a validated `BuildConfig.mode` instead of deriving PUB/SUB per role (`INFO-012`); fan-in binds XSUB, connects PUB, and resends the subscription on peer attach (`INFO-013`); the mode reaches `model.json`, `runtime.json`, `transport.json`, and the transport URI; `tests/e2e/test_channel_matrix.py` runs sender and receiver artifacts for both modes over `zmq` (`TEST-002`); `pyfmi_interop.transport` and `.zmq_reference` are deleted, `__init__.__all__` is the build contract, and the ten facades are marked deprecated.
+Landed: the intent and the boundary now make the FMU the runtime interface (`CP-004`); `role` left the codec signature and `wire.json`; the `zmq` backend consumes a validated `BuildConfig.mode` instead of deriving PUB/SUB per role (`CP-009`); fan-in binds XSUB, connects PUB, and resends the subscription on peer attach (`CP-009`, `CP-010`); the mode reaches `model.json`, `runtime.json`, `transport.json`, and the transport URI; `tests/e2e/test_channel_matrix.py` runs sender and receiver artifacts for both modes over `zmq` (`TEST-002`); `pyfmi_interop.transport` and `.zmq_reference` are deleted, `__init__.__all__` is the build contract, and the ten facades are marked deprecated.
 
 A generated model whose transport archive carries ZeroMQ now resolves libzmq at build time in `build_model`, so the packaged FMU links its transport instead of failing on undefined `zmq_*` symbols.
 

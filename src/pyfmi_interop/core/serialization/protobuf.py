@@ -1,6 +1,6 @@
 """The canonical protobuf payload backend.
 
-The schema is a proto3 message whose field numbers are the IR value references
+The schema is a proto3 message whose field numbers are the IR wire fields
 verbatim and whose field identifiers are the sanitized interface names.  It is
 a shipped artifact, not an input to a build step; nothing here needs
 ``protoc``.
@@ -22,6 +22,7 @@ from .naming import (
     float_literal,
     member_name,
     message_identifier,
+    model_id_records,
     string_literal,
     wire_signals,
 )
@@ -255,10 +256,7 @@ def _render_model_wire(model: ModelDefinition) -> str:
     signals = wire_signals(model)
     proto_header = proto_filename(model).removesuffix(".proto") + ".pb.h"
     message = f"pyfmi_interop::wire::{payload_message_name(model)}"
-    records = ", ".join(
-        f"{{{signal.value_reference}u, {signal.data_type.number}u}}"
-        for signal in signals
-    )
+    records = model_id_records(model)
     encode_lines = "\n".join(_wire_encode_signal(signal) for signal in signals)
     decode_lines = "\n".join(_wire_decode_signal(signal) for signal in signals)
     if not encode_lines:

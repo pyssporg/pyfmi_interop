@@ -22,14 +22,18 @@ struct Endpoint {
 //   unix://<abs-path>|@<abstract-name>[?peer=<abs-path>|@<abstract-name>]
 //   zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter
 //                                                 &topic=<16 hex>
-//                                                 [&mode=fan-out|fan-in]
+//                                                 [&mode=single|fan-out|fan-in]
+//                                                 [&owner=local|peer]
 // A port of 0 asks the OS for an ephemeral port.  The peer form of tcp is
 // connect mode; without it the backend listens.  A unix address is kept in
 // `bind_path`/`peer_path` exactly as written; `bind`/`peer` stay IP-only.
-// Query options are introduced by '?' and separated by '&'.  `role`, `topic` and
-// `mode` are valid only with the `zmq` scheme; `topic` is exactly 16 hexadecimal
-// characters naming the 8-byte model id.  `mode` is optional and defaults to
-// fan-out.
+// Query options are introduced by '?' and separated by '&'.  `role`, `topic`,
+// `mode` and `owner` are valid only with the `zmq` scheme; `topic` is exactly 16
+// hexadecimal characters naming the 8-byte model id.  `mode` is optional and
+// defaults to fan-out; `single` is one-to-one and uses the same publisher-binds
+// arrangement.  `owner` is optional: `local` binds this artifact's local
+// endpoint, `peer` connects to the peer endpoint, and its absence preserves the
+// canonical publisher-binds (fan-out/single) or receiver-binds (fan-in) layout.
 struct Uri {
     std::string scheme;
     Endpoint bind;
@@ -39,6 +43,7 @@ struct Uri {
     std::optional<std::string> role;
     std::optional<std::string> topic;
     std::optional<std::string> mode;
+    std::optional<std::string> owner;
 
     bool has_peer() const noexcept { return peer.has_value() || peer_path.has_value(); }
 };

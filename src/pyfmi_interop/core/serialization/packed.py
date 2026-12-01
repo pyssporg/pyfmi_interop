@@ -1,6 +1,6 @@
 """Deterministic packed payload backend (no third-party dependency).
 
-Layout, in value-reference order:
+Layout, in FMI value-reference order:
 
 ===========  =================  =============================================
 IR type      Encoding           Notes
@@ -30,8 +30,9 @@ from .base import Serialization, write_files
 from .descriptor import WIRE_JSON_NAME, wire_json_bytes
 from .naming import (
     member_name,
+    model_id_records,
+    packed_signals,
     string_literal,
-    wire_signals,
 )
 
 __all__ = [
@@ -55,6 +56,8 @@ def _lookup(values: Mapping[Any, Any], signal: Signal) -> Any:
         return values[signal.name]
     if signal.value_reference in values:
         return values[signal.value_reference]
+    if signal.fmi_value_reference in values:
+        return values[signal.fmi_value_reference]
     if signal.initial is not None:
         return signal.initial
     if signal.data_type is DataType.STRING:
@@ -94,14 +97,15 @@ def encode(
 ) -> bytes:
     """Serialize ``values`` into the packed payload for ``model``.
 
-    ``values`` may be keyed by signal name or value reference.  A missing value
-    uses the signal's authored initial value, then the type's zero.
+    ``values`` may be keyed by signal name, wire field, or FMI value reference.
+    A missing value uses the signal's authored initial value, then the type's
+    zero.
     """
 
     mapping: Mapping[Any, Any] = {} if values is None else values
     return b"".join(
         _encode_signal(signal, _lookup(mapping, signal))
-        for signal in wire_signals(model)
+        for signal in packed_signals(model)
     )
 
 
@@ -111,7 +115,7 @@ def decode(model: ModelDefinition, payload: bytes) -> dict[str, Any]:
     view = memoryview(payload)
     offset = 0
     result: dict[str, Any] = {}
-    for signal in wire_signals(model):
+    for signal in packed_signals(model):
         try:
             if signal.data_type is DataType.REAL:
                 value = _DOUBLE.unpack_from(view, offset)[0]
@@ -178,15 +182,15 @@ def describe(model: ModelDefinition) -> str:
     """Human-readable one-line layout summary (used by docs/tests)."""
 
     parts = []
-    for signal in wire_signals(model):
+    for signal in packed_signals(model):
         if signal.data_type is DataType.REAL:
-            parts.append(f"{signal.value_reference}:real=float64")
+            parts.append(f"{signal.fmi_value_reference}:real=float64")
         elif signal.data_type is DataType.INTEGER:
-            parts.append(f"{signal.value_reference}:integer=int32")
+            parts.append(f"{signal.fmi_value_reference}:integer=int32")
         elif signal.data_type is DataType.BOOLEAN:
-            parts.append(f"{signal.value_reference}:boolean=uint8")
+            parts.append(f"{signal.fmi_value_reference}:boolean=uint8")
         else:
-            parts.append(f"{signal.value_reference}:string=uint32+utf8")
+            parts.append(f"{signal.fmi_value_reference}:string=uint32+utf8")
     return "; ".join(parts)
 
 
@@ -216,7 +220,7 @@ def _encode_statement(signal: Signal) -> str:
 
 def _decode_statement(signal: Signal) -> str:
     member = member_name(signal)
-    vr = signal.value_reference
+    vr = signal.fmi_value_reference
     if signal.data_type is DataType.REAL:
         return (
             f"    double value_{vr} = 0.0;\n"
@@ -262,11 +266,8 @@ def _decode_statement(signal: Signal) -> str:
 
 
 def _render_model_wire(model: ModelDefinition) -> str:
-    signals = wire_signals(model)
-    records = ", ".join(
-        f"{{{signal.value_reference}u, {signal.data_type.number}u}}"
-        for signal in signals
-    )
+    signals = packed_signals(model)
+    records = model_id_records(model)
     encode_lines = "\n".join(_encode_statement(signal) for signal in signals)
     decode_lines = "\n".join(_decode_statement(signal) for signal in signals)
     if not encode_lines:
@@ -278,7 +279,7 @@ def _render_model_wire(model: ModelDefinition) -> str:
         + f"// Model: {model.name}\n"
         + f"// IR fingerprint: {fingerprint(model)}\n"
         + "//\n"
-        + "// Packed payload layer: little-endian, no tags, fields in value-reference\n"
+        + "// Packed payload layer: little-endian, no tags, fields in FMI value-reference\n"
         + "// order.  The mirror implementation is pyfmi_interop.serialization.packed.\n"
         + '#include "model_runtime.hpp"\n'
         + "\n"

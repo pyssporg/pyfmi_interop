@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
@@ -64,7 +65,7 @@ struct UdpTransport::Impl {
     bool has_sender = false;
     std::uint16_t bound_port = 0;
     std::vector<std::byte> recv_buffer;
-    std::optional<std::vector<std::byte>> newest;
+    std::deque<std::vector<std::byte>> inbox;
 };
 
 UdpTransport::UdpTransport() : impl_(std::make_unique<Impl>()) {}
@@ -117,7 +118,7 @@ void UdpTransport::initialize(const std::string& uri) {
     }
 
     impl_->recv_buffer.resize(65536);
-    impl_->newest.reset();
+    impl_->inbox.clear();
     impl_->has_sender = false;
     stats_ = {};
 }
@@ -129,7 +130,7 @@ void UdpTransport::finalize() {
     }
     impl_->has_peer = false;
     impl_->has_sender = false;
-    impl_->newest.reset();
+    impl_->inbox.clear();
 }
 
 bool UdpTransport::send(ByteSpan frame) {
@@ -167,7 +168,7 @@ bool UdpTransport::send(ByteSpan frame) {
     return true;
 }
 
-std::optional<std::vector<std::byte>> UdpTransport::receive() {
+void UdpTransport::fill_inbox() {
     if (impl_->socket == detail::kInvalidSocket) {
         throw TransportError("udp transport: receive before initialize()");
     }
@@ -187,20 +188,29 @@ std::optional<std::vector<std::byte>> UdpTransport::receive() {
         }
         impl_->sender = from;
         impl_->has_sender = true;
-        if (impl_->newest) {
-            ++stats_.dropped_stale;
-        }
-        impl_->newest.emplace(impl_->recv_buffer.begin(),
-                              impl_->recv_buffer.begin() + count);
+        impl_->inbox.emplace_back(impl_->recv_buffer.begin(),
+                                  impl_->recv_buffer.begin() + count);
     }
+}
 
-    if (!impl_->newest) {
+std::optional<std::vector<std::byte>> UdpTransport::receive() {
+    fill_inbox();
+    if (impl_->inbox.empty()) {
         return std::nullopt;
     }
-    std::vector<std::byte> frame = std::move(*impl_->newest);
-    impl_->newest.reset();
+    std::vector<std::byte> frame = std::move(impl_->inbox.front());
+    impl_->inbox.pop_front();
     ++stats_.frames_received;
     return frame;
+}
+
+void UdpTransport::receive_available(std::vector<std::vector<std::byte>>& out) {
+    fill_inbox();
+    for (auto& frame : impl_->inbox) {
+        out.push_back(std::move(frame));
+    }
+    stats_.frames_received += impl_->inbox.size();
+    impl_->inbox.clear();
 }
 
 std::uint16_t UdpTransport::bound_port() const noexcept {

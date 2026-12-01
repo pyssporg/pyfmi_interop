@@ -84,7 +84,7 @@ assert HEADER_SIZE == 56
 assert HEADER_CRC_OFFSET == 52
 
 #: Domain separator for :func:`model_id`; changing it changes every id.
-_MODEL_ID_DOMAIN = b"pyfmi_interop.model-id.v2\x00"
+_MODEL_ID_DOMAIN = b"pyfmi_interop.model-id.v3\x00"
 
 _SUPPORTED_FORMATS = frozenset(int(member) for member in PayloadFormat)
 
@@ -127,18 +127,20 @@ def model_id(model: ModelDefinition) -> bytes:
     """Derive the 8-byte interface identity of ``model``.
 
     The identity is the wire interface and nothing else: the model name plus
-    the ordered ``(wire field, data type)`` records.  Timing, direction, units,
-    rates, capacities, and initial values never enter it, so an adapter's step
-    size cannot move its identity.
+    one record per wire signal carrying its name, direction, FMI value
+    reference, and data type.  Timing, units, rates, capacities, initial
+    values, and parameters never enter it.
 
     The digest input is, in order:
 
-    * the domain separator ``b"pyfmi_interop.model-id.v2\\x00"``;
+    * the domain separator ``b"pyfmi_interop.model-id.v3\\x00"``;
     * ``model.name`` encoded as UTF-8 followed by one NUL byte;
-    * one ``<IB`` record per **wire** signal, ordered by
-      ``(value_reference, name)``: the value reference as uint32 followed by
-      ``DataType.number`` as uint8.  Parameters are deployment configuration,
-      never payload fields, so they do not contribute to the identity.
+    * one record per **wire** signal, ordered by
+      ``(fmi_value_reference, name)``: the name UTF-8 followed by one NUL, the
+      direction number as uint8, the FMI value reference as uint32
+      little-endian, and ``DataType.number`` as uint8.  Parameters are
+      deployment configuration, never payload fields, so they do not
+      contribute to the identity.
 
     The result is the first 8 bytes of the SHA-256 digest.
     """
@@ -153,11 +155,14 @@ def model_id(model: ModelDefinition) -> bytes:
             for item in model.signals
             if item.direction is not Direction.PARAMETER
         ),
-        key=lambda item: (item.value_reference, item.name),
+        key=lambda item: (item.fmi_value_reference, item.name),
     ):
-        digest.update(
-            struct.pack("<IB", signal.value_reference, signal.data_type.number)
-        )
+        assert signal.fmi_value_reference is not None
+        digest.update(signal.name.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(struct.pack("<B", signal.direction.number))
+        digest.update(struct.pack("<I", signal.fmi_value_reference))
+        digest.update(struct.pack("<B", signal.data_type.number))
     return digest.digest()[:MODEL_ID_SIZE]
 
 

@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from xml.etree.ElementTree import Element, SubElement, tostring
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from .addons import addons_for
 from .ir import (
     DataType,
     Direction,
@@ -25,6 +27,8 @@ from .ir import (
     model_from_dict,
     model_to_dict,
 )
+from .roles import resolve_role
+from .runtime_parameters import add_runtime_parameters
 from .schema import schema_entries
 from .serialization import get as get_serialization
 from .wire import model_id as wire_model_id
@@ -87,6 +91,9 @@ def package_fmu(
 
     if model is None:
         model = _load_model(Path(model_dir))
+    model = add_runtime_parameters(model)
+    model = model.with_value_references()
+    model = replace(model, role=resolve_role(model, model.role))
     model.validate()
 
     platform_dir = platform_binary_dir()
@@ -116,8 +123,8 @@ def package_fmu(
         "resources/transport.json": _transport_json(model),
         binary_arcname: binary.read_bytes(),
     }
-    # Only the selected backend's artifacts travel with the binary: a packed or
-    # opaque FMU never carries a protobuf schema it did not emit.
+    # Only the selected backend's artifacts travel with the binary: a packed
+    # FMU never carries a protobuf schema it did not emit.
     if include_schema:
         entries.update(
             schema_entries(
@@ -184,17 +191,17 @@ def _transport_json(model: ModelDefinition) -> bytes:
     """Consumer documentation for the parameter-only transport contract."""
 
     topic = wire_model_id(model).hex()
+    required = [] if model.role == "none" else ["transport"]
     payload = {
         "configuration": "parameter",
-        "required": ["transport"],
+        "required": required,
         "optional": ["local_address", "peer_address"],
         "schemes": ["loopback", "udp", "tcp", "unix", "zmq"],
         "parameter_keys": [
             "transport",
             "local_address",
             "peer_address",
-            "queue_depth",
-            "deadline_s",
+            "failure_strategy",
         ],
         "role": model.role,
         "mode": model.mode,
@@ -217,26 +224,51 @@ _BASE_URI_EXAMPLES = (
 def _uri_examples(topic: str, mode: str) -> list[str]:
     """Return mode-aware transport examples.
 
-    In ``fan-out`` the publisher binds and receivers connect.  In ``fan-in``
-    the receiver is the convergence point and binds, while senders connect.
+    The ``owner=local`` form binds the artifact's ``local_address`` and the
+    ``owner=peer`` form connects its ``peer_address``.  Both ownership
+    arrangements are shown for ZMQ because endpoint ownership is orthogonal to
+    channel mode; the first pair of each mode is the canonical arrangement.
     """
 
     examples = list(_BASE_URI_EXAMPLES)
     if mode == "fan-in":
-        examples.append(
-            f"zmq://0.0.0.0:5555?role=receiver&topic={topic}&mode=fan-in"
+        examples.extend(
+            [
+                f"zmq://0.0.0.0:5555?role=receiver&topic={topic}"
+                "&mode=fan-in&owner=local",
+                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
+                "&mode=fan-in&owner=peer",
+                f"zmq://0.0.0.0:5555?role=sender&topic={topic}"
+                "&mode=fan-in&owner=local",
+                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
+                "&mode=fan-in&owner=peer",
+            ]
         )
-        examples.append(
-            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
-            "&mode=fan-in"
+    elif mode == "single":
+        examples.extend(
+            [
+                f"zmq://127.0.0.1:5555?role=sender&topic={topic}"
+                "&mode=single&owner=local",
+                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
+                "&mode=single&owner=peer",
+                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
+                "&mode=single&owner=peer",
+                f"zmq://127.0.0.1:5555?role=receiver&topic={topic}"
+                "&mode=single&owner=local",
+            ]
         )
     else:
-        examples.append(
-            f"zmq://127.0.0.1:5555?role=sender&topic={topic}&mode=fan-out"
-        )
-        examples.append(
-            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
-            "&mode=fan-out"
+        examples.extend(
+            [
+                f"zmq://127.0.0.1:5555?role=sender&topic={topic}"
+                "&mode=fan-out&owner=local",
+                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
+                "&mode=fan-out&owner=peer",
+                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
+                "&mode=fan-out&owner=peer",
+                f"zmq://127.0.0.1:5555?role=receiver&topic={topic}"
+                "&mode=fan-out&owner=local",
+            ]
         )
     return examples
 
@@ -252,6 +284,7 @@ def _zip_info(name: str) -> ZipInfo:
 def render_model_description(model: ModelDefinition) -> str:
     """Return a deterministic FMI 2.0 ``modelDescription.xml`` document."""
 
+    model = add_runtime_parameters(model)
     root = Element(
         "fmiModelDescription",
         {
@@ -285,16 +318,18 @@ def render_model_description(model: ModelDefinition) -> str:
 
     model_variables = SubElement(root, "ModelVariables")
     outputs: list[int] = []
-    for position, signal in enumerate(
-        sorted(model.signals, key=lambda item: item.value_reference),
-        start=1,
+    position = 0
+    for signal in sorted(
+        model.signals,
+        key=lambda item: (item.fmi_value_reference, item.name),
     ):
+        position += 1
         variable = SubElement(
             model_variables,
             "ScalarVariable",
             {
                 "name": signal.name,
-                "valueReference": str(signal.value_reference),
+                "valueReference": str(signal.fmi_value_reference),
                 "causality": signal.direction.value,
                 "variability": _variability(signal),
             },
@@ -307,6 +342,21 @@ def render_model_description(model: ModelDefinition) -> str:
             data.set("start", start)
         if signal.direction is Direction.OUTPUT:
             outputs.append(position)
+
+    for addon in addons_for(model):
+        position += 1
+        variable = SubElement(
+            model_variables,
+            "ScalarVariable",
+            {
+                "name": addon.name,
+                "valueReference": str(addon.value_reference),
+                "causality": "output",
+                "variability": addon.variability,
+            },
+        )
+        SubElement(variable, _type_name(addon.data_type))
+        outputs.append(position)
 
     model_structure = SubElement(root, "ModelStructure")
     if outputs:

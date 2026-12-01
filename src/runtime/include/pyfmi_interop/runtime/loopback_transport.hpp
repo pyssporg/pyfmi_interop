@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -8,8 +9,8 @@
 namespace pyfmi_interop {
 
 // In-process reference transport used by tests and single-process models.
-// send() stores the newest frame and drops an older unread one; receive()
-// returns it and clears the slot.
+// send() enqueues a frame; receive() returns the oldest queued frame and
+// receive_available() drains the queue in arrival order.
 class LoopbackTransport final : public Transport {
 public:
     LoopbackTransport() = default;
@@ -18,9 +19,10 @@ public:
     void finalize() override;
     bool send(ByteSpan frame) override;
     std::optional<std::vector<std::byte>> receive() override;
+    void receive_available(std::vector<std::vector<std::byte>>& out) override;
 
 private:
-    std::optional<std::vector<std::byte>> newest_;
+    std::deque<std::vector<std::byte>> inbox_;
 };
 
 }  // namespace pyfmi_interop

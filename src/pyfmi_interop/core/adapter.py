@@ -22,16 +22,17 @@ Two value namespaces meet here and are deliberately different:
   are never wire fields.
 
 ``wire.json`` carries both per signal (``value_reference`` and ``field``), the
-schemas use wire field numbers only, and the model id is derived from the wire
-field number plus data type so that adding, removing or retyping a parameter
-never moves it.
+schemas use wire field numbers only, and the v3 model id hashes each wire
+signal's name, direction, FMI value reference, and data type.  Parameters never
+contribute to it.
 
 The wire-plane model used by the serialization backends is a regular
-:class:`~pyfmi_interop.ir.ModelDefinition` whose value references *are* the
-wire field numbers.  The FMI side is carried by the ``pyfmi_interfaces``
-``Component`` reduction and recorded in ``model.json``.  A JSON ``model.json``
-input has no reduction behind it, so it cannot use this layer; the legacy
-facade is its path until that input is retired.
+:class:`~pyfmi_interop.ir.ModelDefinition` whose ``value_reference`` values are
+the wire field numbers and whose ``fmi_value_reference`` values are the FMI
+value references from the reduction.  The FMI side is carried by the
+``pyfmi_interfaces`` ``Component`` reduction and recorded in ``model.json``.  A
+JSON ``model.json`` input has no reduction behind it, so it cannot use this
+layer; the legacy facade is its path until that input is retired.
 """
 
 from __future__ import annotations

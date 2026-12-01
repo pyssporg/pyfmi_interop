@@ -15,8 +15,9 @@ Two value namespaces meet here and are deliberately different:
   are never wire fields.
 
 The wire-plane model used by the serialization backends is a regular
-:class:`~pyfmi_interop.ir.ModelDefinition` whose value references *are* the
-wire field numbers.  Its GUID is the same published GUID as the adapter's,
+:class:`~pyfmi_interop.ir.ModelDefinition` whose ``value_reference`` values are
+the wire field numbers and whose ``fmi_value_reference`` values are the adapter
+FMI value references.  Its GUID is the same published GUID as the adapter's,
 because one artifact has one identity.
 """
 
@@ -250,6 +251,7 @@ def adapter_from_reduction(
                 unit=item.unit,
                 initial=item.initial,
                 capacity=item.capacity,
+                fmi_value_reference=item.value_reference,
             )
             for item in wire_signals
         ),

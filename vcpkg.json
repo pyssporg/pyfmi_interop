@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "pyfmi-interop",
   "version-string": "0.5.0",
-  "description": "Realtime FMI runtime and one versioned wire format generated from SysML v2.",
+  "description": "Realtime FMI runtime and one versioned wire format for generated sender and receiver FMUs.",
   "homepage": "https://github.com/pyssporg/pyfmi_interop",
   "license": "MIT",
   "dependencies": ["zeromq"],

@@ -46,8 +46,8 @@ def get(name: str) -> Serialization:
 def names() -> tuple[str, ...]:
     """Return every registered backend name in registration order.
 
-    The built-ins register as ``protobuf``, ``packed``, ``opaque`` so the CLI
-    shows the canonical order.
+    The built-ins register as ``protobuf``, ``packed`` so the CLI shows the
+    canonical order.
     """
 
     return tuple(_BACKENDS)

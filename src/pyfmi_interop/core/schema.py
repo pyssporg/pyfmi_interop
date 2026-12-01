@@ -4,10 +4,10 @@ Historically this module owned the protobuf emitter.  The emitter now lives in
 :mod:`pyfmi_interop.serialization.protobuf`; this module keeps the public names
 (``build_schema``, ``render_proto``, ``render_wire_json``, ``schema_entries``,
 ``write_schema``, ``payload_message_name``, ...) working and adds a
-``serialization=`` selector for the packed and opaque backends.
+``serialization=`` selector for the packed backend.
 
-Only the selected backend's artifacts are returned.  A packed or opaque model
-therefore ships a ``wire.json`` without a ``.proto`` it never emitted.
+Only the selected backend's artifacts are returned.  A packed model therefore
+ships a ``wire.json`` without a ``.proto`` it never emitted.
 """
 
 from __future__ import annotations

@@ -57,20 +57,21 @@ ErrorCode decode_error(const std::vector<std::uint8_t>& bytes) {
 
 std::array<std::uint8_t, pyfmi_interop::wire::kModelIdSize> demo_model_id() {
     return pyfmi_interop::wire::model_id(
-        "demo", std::vector<ModelIdSignal>{{1, 1}, {2, 2}});
+        "demo", std::vector<ModelIdSignal>{
+                    {"a", 1, 1, 1}, {"b", 2, 2, 2}});
 }
 
-const std::string kModelIdHex = "d6b64a33d05b491b";
+const std::string kModelIdHex = "21f94b8ffcd8e1d8";
 const std::string kEmptyFrameHex =
-    "50464d4902003800d6b64a33d05b491b"
+    "50464d490200380021f94b8ffcd8e1d8"
     "070000002a0000000000000000002a36fe9c9717"
     "00000000000000000000000000000000"
-    "ce540190";
+    "32f54ad0";
 const std::string kHelloFrameHex =
-    "50464d4902003800d6b64a33d05b491b"
+    "50464d490200380021f94b8ffcd8e1d8"
     "070000002a0000000000000000002a36fe9c9717"
     "0500000086a610360000000000000000"
-    "630bef06"
+    "9faaa446"
     "68656c6c6f";
 
 std::string range_256() {
@@ -85,10 +86,10 @@ std::string range_256() {
 }
 
 const std::string kBoundaryFrameHex =
-    "50464d4902003800d6b64a33d05b491b"
+    "50464d490200380021f94b8ffcd8e1d8"
     "070000002a0000000000000000002a36fe9c9717"
     "00010000738c05290000000000000000"
-    "c684aecf" + range_256();
+    "3a25e58f" + range_256();
 
 pyfmi_interop::wire::EncodeResult encode_demo(const std::string& payload,
                                               PayloadFormat format = PayloadFormat::Opaque) {
@@ -104,17 +105,34 @@ int main() {
         return fail("crc32 check value");
     }
 
-    // Model-id derivation is v2: the interface only, no timing.
+    // Model-id derivation is v3: name, direction, value reference, data type,
+    // parameters excluded, no timing.
     const auto demo_id = demo_model_id();
     if (to_hex(std::vector<std::uint8_t>(demo_id.begin(), demo_id.end())) != kModelIdHex) {
         return fail("model id demo");
     }
     const auto second = pyfmi_interop::wire::model_id(
-        "demo_model",
-        std::vector<ModelIdSignal>{{5, 1}, {2, 4}, {1, 1}, {4, 2}, {3, 3}});
+        "demo",
+        std::vector<ModelIdSignal>{{"a", 1, 1, 1},
+                                   {"b", 1, 2, 4},
+                                   {"c", 2, 3, 3},
+                                   {"d", 2, 4, 2},
+                                   {"e", 1, 5, 1}});
     if (to_hex(std::vector<std::uint8_t>(second.begin(), second.end())) !=
-        "068406171f053c51") {
-        return fail("model id demo_model");
+        "e142aea423e56c84") {
+        return fail("model id demo reordered");
+    }
+    const auto renamed = pyfmi_interop::wire::model_id(
+        "demo-renamed", std::vector<ModelIdSignal>{
+                            {"a", 1, 1, 1}, {"b", 2, 2, 2}});
+    const auto flipped = pyfmi_interop::wire::model_id(
+        "demo", std::vector<ModelIdSignal>{
+                    {"a", 2, 1, 1}, {"b", 1, 2, 2}});
+    if (renamed == demo_id) {
+        return fail("model id must move when the model name changes");
+    }
+    if (flipped == demo_id) {
+        return fail("model id must move when a signal direction changes");
     }
 
     if (pyfmi_interop::wire::kHeaderSize != 56 ||

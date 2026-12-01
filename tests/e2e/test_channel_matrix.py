@@ -32,7 +32,7 @@ pytestmark = [
     pytest.mark.skipif(_REASON is not None, reason=_REASON or "native runtime missing"),
 ]
 
-_MODES = ("fan-out", "fan-in")
+_MODES = ("single", "fan-out", "fan-in")
 _TRANSFER = 42.0
 _RUNTIME_LIBRARY = REPO_ROOT / "build" / "runtime" / "libpyfmi_interop_runtime.a"
 _TRANSPORT_LIBRARY = REPO_ROOT / "build" / "runtime" / "libpyfmi_interop_transport.a"
@@ -180,7 +180,8 @@ def _build(root: Path, role: str, mode: str) -> tuple[Path, Path, dict]:
     sources = Path(generate_model(spec, root / role, config))
     metadata = json.loads((sources / "model.json").read_text(encoding="utf-8"))
     value_reference = {
-        signal["name"]: signal["value_reference"] for signal in metadata["signals"]
+        signal["name"]: signal["fmi_value_reference"]
+        for signal in metadata["signals"]
     }
     if role == "sender":
         # model_impl.hpp is the write-if-absent hook and the only place model
@@ -209,11 +210,15 @@ def _build(root: Path, role: str, mode: str) -> tuple[Path, Path, dict]:
     return sources, library, metadata
 
 
-def _parameters(mode: str, role: str, port: int) -> dict[str, str]:
+def _parameters(
+    mode: str, role: str, port: int, *, reversed_ownership: bool = False
+) -> dict[str, str]:
     endpoint = f"127.0.0.1:{port}"
-    binds = (mode == "fan-out" and role == "sender") or (
+    binds = (mode in ("single", "fan-out") and role == "sender") or (
         mode == "fan-in" and role == "receiver"
     )
+    if reversed_ownership:
+        binds = not binds
     return {
         "transport": "zmq",
         "local_address": endpoint if binds else "",
@@ -230,18 +235,19 @@ def _command(
     receive: bool,
     steps: int,
 ) -> list[str]:
-    value_reference = {
-        signal["name"]: signal["value_reference"] for signal in metadata["signals"]
+    fmi_value_reference = {
+        signal["name"]: signal["fmi_value_reference"]
+        for signal in metadata["signals"]
     }
     return [
         str(binary),
         str(metadata["guid"]),
         str(sources) + os.sep,
-        str(value_reference["transport"]),
-        str(value_reference["local_address"]),
-        str(value_reference["peer_address"]),
-        str(value_reference["command"]),
-        str(value_reference["status"]),
+        str(fmi_value_reference["transport"]),
+        str(fmi_value_reference["local_address"]),
+        str(fmi_value_reference["peer_address"]),
+        str(fmi_value_reference["command"]),
+        str(fmi_value_reference["status"]),
         parameters["transport"],
         parameters["local_address"],
         parameters["peer_address"],
@@ -253,6 +259,20 @@ def _command(
 
 @pytest.mark.parametrize("mode", _MODES)
 def test_sender_and_receiver_artifacts_interoperate(tmp_path: Path, mode: str) -> None:
+    _assert_interoperate(tmp_path, mode, reversed_ownership=False)
+
+
+@pytest.mark.parametrize("mode", ("fan-out", "fan-in"))
+def test_reversed_endpoint_ownership_interoperate(
+    tmp_path: Path, mode: str
+) -> None:
+    _assert_interoperate(tmp_path, mode, reversed_ownership=True)
+
+
+def _assert_interoperate(
+    tmp_path: Path, mode: str, *, reversed_ownership: bool
+) -> None:
+    label = f"{mode} reversed" if reversed_ownership else mode
     port = free_tcp_port()
     sender_sources, sender_library, sender_meta = _build(tmp_path, "sender", mode)
     receiver_sources, receiver_library, receiver_meta = _build(tmp_path, "receiver", mode)
@@ -271,7 +291,12 @@ def test_sender_and_receiver_artifacts_interoperate(tmp_path: Path, mode: str) -
             receiver_binary,
             receiver_sources,
             receiver_meta,
-            _parameters(mode, "receiver", port),
+            _parameters(
+                mode,
+                "receiver",
+                port,
+                reversed_ownership=reversed_ownership,
+            ),
             receive=True,
             steps=1500,
         ),
@@ -286,7 +311,12 @@ def test_sender_and_receiver_artifacts_interoperate(tmp_path: Path, mode: str) -
                 sender_binary,
                 sender_sources,
                 sender_meta,
-                _parameters(mode, "sender", port),
+                _parameters(
+                    mode,
+                    "sender",
+                    port,
+                    reversed_ownership=reversed_ownership,
+                ),
                 receive=False,
                 steps=500,
             ),
@@ -302,8 +332,8 @@ def test_sender_and_receiver_artifacts_interoperate(tmp_path: Path, mode: str) -
                 process.kill()
                 process.wait()
 
-    assert sender.returncode == 0, f"{mode}: sender failed: {sender_err}{sender_out}"
+    assert sender.returncode == 0, f"{label}: sender failed: {sender_err}{sender_out}"
     assert receiver.returncode == 0, (
-        f"{mode}: receiver failed: {receiver_err}{receiver_out}"
+        f"{label}: receiver failed: {receiver_err}{receiver_out}"
     )
     assert receiver_out.startswith("RECEIVED"), receiver_out

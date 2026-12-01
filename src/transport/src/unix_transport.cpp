@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
@@ -109,7 +110,7 @@ struct UnixTransport::Impl {
     socklen_t sender_length = 0;
     bool has_sender = false;
     std::vector<std::byte> recv_buffer;
-    std::optional<std::vector<std::byte>> newest;
+    std::deque<std::vector<std::byte>> inbox;
 };
 
 UnixTransport::UnixTransport() : impl_(std::make_unique<Impl>()) {}
@@ -163,7 +164,7 @@ void UnixTransport::initialize(const std::string& uri) {
     }
 
     impl_->recv_buffer.resize(65536);
-    impl_->newest.reset();
+    impl_->inbox.clear();
     impl_->has_sender = false;
     stats_ = {};
 }
@@ -183,7 +184,7 @@ void UnixTransport::finalize() {
     impl_->has_sender = false;
     impl_->peer_length = 0;
     impl_->sender_length = 0;
-    impl_->newest.reset();
+    impl_->inbox.clear();
 }
 
 bool UnixTransport::send(ByteSpan frame) {
@@ -224,7 +225,7 @@ bool UnixTransport::send(ByteSpan frame) {
     return true;
 }
 
-std::optional<std::vector<std::byte>> UnixTransport::receive() {
+void UnixTransport::fill_inbox() {
     if (impl_->socket == detail::kInvalidSocket) {
         throw TransportError("unix transport: receive before initialize()");
     }
@@ -245,20 +246,29 @@ std::optional<std::vector<std::byte>> UnixTransport::receive() {
         impl_->sender = from;
         impl_->sender_length = from_length;
         impl_->has_sender = true;
-        if (impl_->newest) {
-            ++stats_.dropped_stale;
-        }
-        impl_->newest.emplace(impl_->recv_buffer.begin(),
-                              impl_->recv_buffer.begin() + count);
+        impl_->inbox.emplace_back(impl_->recv_buffer.begin(),
+                                  impl_->recv_buffer.begin() + count);
     }
+}
 
-    if (!impl_->newest) {
+std::optional<std::vector<std::byte>> UnixTransport::receive() {
+    fill_inbox();
+    if (impl_->inbox.empty()) {
         return std::nullopt;
     }
-    std::vector<std::byte> frame = std::move(*impl_->newest);
-    impl_->newest.reset();
+    std::vector<std::byte> frame = std::move(impl_->inbox.front());
+    impl_->inbox.pop_front();
     ++stats_.frames_received;
     return frame;
+}
+
+void UnixTransport::receive_available(std::vector<std::vector<std::byte>>& out) {
+    fill_inbox();
+    for (auto& frame : impl_->inbox) {
+        out.push_back(std::move(frame));
+    }
+    stats_.frames_received += impl_->inbox.size();
+    impl_->inbox.clear();
 }
 
 std::string UnixTransport::bound_path() const {

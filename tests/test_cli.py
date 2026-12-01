@@ -61,8 +61,12 @@ def test_inspect_model_json(tmp_path, capsys):
 
     assert "model: demo_model" in output
     assert "signals: 2" in output
-    assert "1: speed (real, output, unit=m/s)" in output
-    assert "2: setpoint (real, input, rate_hz=50.0)" in output
+    assert (
+        "speed (fmi_vr=0, wire_field=1, real, output, unit=m/s)" in output
+    )
+    assert (
+        "setpoint (fmi_vr=1, wire_field=2, real, input, rate_hz=50.0)" in output
+    )
     assert "rate_groups: 1" in output
 
 
@@ -125,6 +129,42 @@ def test_generate_with_an_explicit_channel_mode(tmp_path, capsys):
     assert model_json["mode"] == "fan-in"
     source = (out_dir / "model_runtime.cpp").read_text(encoding="utf-8")
     assert "return pyfmi_interop::ChannelMode::FanIn;" in source
+
+
+def test_generate_with_delivery_and_single_mode(tmp_path, capsys):
+    path = write_fixture(tmp_path)
+    out_dir = tmp_path / "delivery"
+
+    assert (
+        cli.main(
+            [
+                "generate",
+                "--model-json",
+                str(path),
+                "--out",
+                str(out_dir),
+                "--mode",
+                "single",
+                "--queue",
+                "fifo-error",
+                "--queue-capacity",
+                "7",
+                "--fill",
+                "null",
+            ]
+        )
+        == 0
+    )
+    assert "Generated model sources at" in capsys.readouterr().out
+    model_json = json.loads((out_dir / "model.json").read_text(encoding="utf-8"))
+    assert model_json["mode"] == "single"
+    assert model_json["queue"] == "fifo-error"
+    assert model_json["queue_capacity"] == 7
+    assert model_json["fill"] == "null"
+    source = (out_dir / "model_runtime.cpp").read_text(encoding="utf-8")
+    assert "return pyfmi_interop::ChannelMode::Single;" in source
+    assert "return pyfmi_interop::QueueStrategy::FifoError;" in source
+    assert "return pyfmi_interop::FillStrategy::Null;" in source
 
 
 def test_missing_model_json_is_an_error(tmp_path, capsys):

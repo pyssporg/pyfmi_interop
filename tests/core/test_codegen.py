@@ -94,8 +94,10 @@ def test_descriptors_follow_value_reference_order(tmp_path):
 
     assert "std::vector<pyfmi_interop::SignalDescriptor>" in source
     positions = [
-        source.index(f'"{signal.name}", {signal.value_reference}u')
-        for signal in sorted(make_model().signals, key=lambda item: item.value_reference)
+        source.index(f'"{signal.name}", {signal.fmi_value_reference}u')
+        for signal in sorted(
+            make_model().signals, key=lambda item: item.fmi_value_reference
+        )
     ]
     assert positions == sorted(positions)
 
@@ -104,7 +106,7 @@ def test_typed_members_use_ir_types(tmp_path):
     target = generate_model(make_model(), tmp_path / "gen")
     header = (target / "model_runtime.hpp").read_text(encoding="utf-8")
 
-    assert "double m_vr1_speed = 1.5;" in header
+    assert "double m_vr0_speed = 1.5;" in header
     assert "std::array<char, 16> m_vr2_label{};" in header
     assert "bool m_vr3_enable = true;" in header
     assert "std::int32_t m_vr4_mode = 2;" in header
@@ -133,10 +135,11 @@ def test_model_id_records_exclude_parameters(tmp_path):
     source = (target / "model_runtime.cpp").read_text(encoding="utf-8")
 
     records_block = source.split("ModelIdSignal>{", 1)[1].split("});", 1)[0]
-    assert "{1u, 1u}" in records_block
-    assert "{5u, 1u}" in records_block
-    assert "{3u, 3u}" not in records_block
-    assert "{4u, 2u}" not in records_block
+    assert '{"speed", 2u, 0u, 1u}' in records_block
+    assert '{"setpoint", 1u, 1u, 1u}' in records_block
+    assert '{"label", 2u, 2u, 4u}' in records_block
+    assert '"enable"' not in records_block
+    assert '"mode"' not in records_block
 
 
 def test_generated_proto_and_codec_omit_parameters(tmp_path):
@@ -144,12 +147,12 @@ def test_generated_proto_and_codec_omit_parameters(tmp_path):
     proto = (target / "demo_model.proto").read_text(encoding="utf-8")
     codec = (target / "model_wire.cpp").read_text(encoding="utf-8")
 
-    assert "Value enable = 3;" not in proto
-    assert "Value mode = 4;" not in proto
-    assert "Value setpoint = 5;" in proto
-    assert "payload field 3 is missing" not in codec
+    assert "Value enable = 4;" not in proto
+    assert "Value mode = 5;" not in proto
+    assert "Value setpoint = 2;" in proto
+    assert "payload field 2 is missing" in codec
     assert "payload field 4 is missing" not in codec
-    assert "payload field 5 is missing" in codec
+    assert "payload field 5 is missing" not in codec
 
 
 def test_read_and_write_enforce_direction_and_type(tmp_path):
@@ -158,12 +161,12 @@ def test_read_and_write_enforce_direction_and_type(tmp_path):
     read_section = source.split("::read(")[1].split("::write(")[0]
     write_section = source.split("::write(")[1].split('extern "C"')[0]
 
-    # Readable: output 1, output 2 and parameter 3/4.  Input 5 is write-only.
-    assert "case 1u:" in read_section
-    assert "case 5u:" not in read_section
-    # Writable: input 5 and parameters 3/4.  Outputs 1/2 are read-only.
-    assert "case 5u:" in write_section
-    assert "case 1u:" not in write_section
+    # Readable: outputs 0/2 and parameters 3/4.  Input 1 is write-only.
+    assert "case 0u:" in read_section
+    assert "case 1u:" not in read_section
+    # Writable: input 1 and parameters 3/4.  Outputs 0/2 are read-only.
+    assert "case 1u:" in write_section
+    assert "case 0u:" not in write_section
     assert "case 2u:" not in write_section
     # Strict type checks on every write branch.
     assert "value.type != pyfmi_interop::DataType::Real" in write_section
@@ -178,17 +181,17 @@ def test_publish_and_consume_copy_values_in_the_wire_direction(tmp_path):
     consume = source.split("::consume(")[1]
 
     assert "sample.simulation_time = m_simulation_time;" in publish
-    # FMI input 5 is wire "out": publish reads the member into the sample.
-    assert "sample.values[5] = pyfmi_interop::Value::make_real(m_vr5_setpoint);" in publish
-    assert "sample.valid[5] = 1u;" in publish
-    # Parameters 3 and 4 are wire "none" and never travel.
+    # FMI input at value reference 1 is wire "out": publish reads it.
+    assert "sample.values[1] = pyfmi_interop::Value::make_real(m_vr1_setpoint);" in publish
+    assert "sample.valid[1] = 1u;" in publish
+    # Parameters at value references 3 and 4 are wire "none" and never travel.
     assert "sample.values[3]" not in publish
     assert "sample.values[4]" not in publish
-    # FMI outputs 1 and 2 are wire "in": consume applies the sample.
-    assert "if (sample.is_valid(1u))" in consume
-    assert "m_vr1_speed = sample.values[1].real_value;" in consume
+    # FMI outputs at value references 0 and 2 are wire "in": consume applies them.
+    assert "if (sample.is_valid(0u))" in consume
+    assert "m_vr0_speed = sample.values[0].real_value;" in consume
     assert 'copy_bounded(m_vr2_label.data(), m_vr2_label.size(),' in consume
-    assert "sample.values[5]" not in consume
+    assert "sample.values[1]" not in consume
 
 
 def test_role_is_derived_from_causality(tmp_path):
@@ -256,19 +259,17 @@ def test_role_override_cannot_widen_the_interface(tmp_path):
     assert '"role": "none"' in (target / "model.json").read_text(encoding="utf-8")
 
 
-def test_opaque_backend_emits_no_codec_or_proto(tmp_path):
+def test_opaque_backend_emits_only_the_descriptor(tmp_path):
     target = generate_model(
         make_model(), tmp_path / "opaque", BuildConfig(serialization="opaque")
     )
     names = {path.name for path in target.iterdir()}
 
+    assert "wire.json" in names
     assert "model_wire.cpp" not in names
     assert "wire_conformance.cpp" not in names
     assert "demo_model.proto" not in names
-    assert "wire.json" in names
-    wire_json = (target / "wire.json").read_text(encoding="utf-8")
-    assert '"format": "opaque"' in wire_json
-    assert '"format_id": 0' in wire_json
+    assert '"format": "opaque"' in (target / "wire.json").read_text(encoding="utf-8")
 
 
 def test_packed_backend_emits_descriptor_without_proto(tmp_path):

@@ -5,8 +5,11 @@
 #include "fmi2Functions.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -22,11 +25,17 @@ using pyfmi_interop::ModelRuntime;
 using pyfmi_interop::Transport;
 using pyfmi_interop::ByteSpan;
 using pyfmi_interop::ChannelMode;
+using pyfmi_interop::FailureStrategy;
+using pyfmi_interop::FillStrategy;
+using pyfmi_interop::QueueStrategy;
 using pyfmi_interop::TransportError;
 using pyfmi_interop::TransportRole;
 using pyfmi_interop::Value;
 using pyfmi_interop::WireModelCodec;
 namespace wire = pyfmi_interop::wire;
+
+// Reserved addon output: frames pending on a queue receiver after the step.
+constexpr fmi2ValueReference kQueueDepthValueReference = 0x40000000u;
 
 // One fmi2Component.  The facade is synchronous: fmi2DoStep calls
 // model->step() on the caller's thread and no background thread is created.
@@ -36,11 +45,26 @@ struct InstanceState {
     WireModelCodec* codec = nullptr;
     TransportRole role = TransportRole::None;
     ChannelMode mode = ChannelMode::FanOut;
+    QueueStrategy queue_strategy = QueueStrategy::Latest;
+    std::uint32_t queue_capacity = 0;
+    FillStrategy fill_strategy = FillStrategy::LastValid;
+    FailureStrategy failure_strategy = FailureStrategy::BestEffort;
     std::array<std::uint8_t, wire::kModelIdSize> model_id{};
     std::uint32_t instance_id = 0;
     std::uint64_t sequence = 0;
     std::uint64_t receive_misses = 0;
     std::string payload;
+    // Receiver FIFO.  Frames are header/model-id/format validated before they
+    // enter the queue; the payload is decoded only when a frame is applied.
+    std::deque<std::vector<std::byte>> frame_queue;
+    std::vector<std::vector<std::byte>> drain_buffer;
+    std::uint32_t queue_depth = 0;
+    // Sender input bookkeeping: value references set since the last step.
+    std::vector<const pyfmi_interop::SignalDescriptor*> input_signals;
+    std::vector<unsigned char> input_set;
+    // Preallocated gap-fill frame for receiver outputs; applied through the
+    // model's consume hook so the output direction stays write-protected.
+    pyfmi_interop::Sample fill_sample;
     fmi2CallbackFunctions callbacks {};
     std::string instance_name;
     bool logging_on = false;
@@ -106,8 +130,8 @@ constexpr char kTransportError[] =
     "loopback, udp, tcp, unix, zmq";
 
 // Parameter values are deployment configuration: `transport`, `local_address`,
-// `peer_address`, `queue_depth`, and `deadline_s` are the recognised keys.
-// Build-time metadata (role and model-id topic) is baked into this resolver.
+// `peer_address`, and `failure_strategy` are the recognised keys.  Build-time
+// metadata (role and model-id topic) is baked into this resolver.
 std::string resolve_transport_uri(
     const ModelRuntime* model, TransportRole role, ChannelMode mode,
     const std::array<std::uint8_t, wire::kModelIdSize>& model_id,
@@ -157,23 +181,55 @@ std::string resolve_transport_uri(
             case TransportRole::None:
                 break;
         }
-        // Fan-out keeps the publisher on the local side; fan-in moves the local
-        // side to the XSUB receiver so many publishers can connect.
-        const bool owns_local =
-            fan_in ? role == TransportRole::Receiver ||
-                         role == TransportRole::Adapter
-                   : role == TransportRole::Sender ||
-                         role == TransportRole::Adapter;
-        const bool owns_peer =
-            fan_in ? role == TransportRole::Sender ||
-                         role == TransportRole::Adapter
-                   : role == TransportRole::Receiver ||
-                         role == TransportRole::Adapter;
-        if (owns_local && local.empty()) {
+        const bool is_adapter = role == TransportRole::Adapter;
+        const bool is_sender =
+            role == TransportRole::Sender || is_adapter;
+        const bool is_receiver =
+            role == TransportRole::Receiver || is_adapter;
+        const bool has_local = !local.empty();
+        const bool has_peer = !peer.empty();
+        if (is_adapter && (!has_local || !has_peer)) {
+            error =
+                "transport 'zmq' adapter requires both 'local_address' and "
+                "'peer_address'";
+            return {};
+        }
+
+        // Endpoint ownership is inferred from the supplied addresses for a
+        // one-way role: only local means this artifact binds, only peer means
+        // it connects.  With both supplied (the adapter case) the canonical
+        // mode arrangement applies: fan-out/single publishes on the local end,
+        // fan-in receives on it.
+        bool owner_local = false;
+        if ((is_sender || is_receiver) && !has_local && !has_peer) {
+            error =
+                "parameter 'local_address' or 'peer_address' is required for "
+                "transport 'zmq'";
+            return {};
+        }
+        if (has_local && !has_peer) {
+            owner_local = true;
+        } else if (!has_local && has_peer) {
+            owner_local = false;
+        } else if (has_local && has_peer) {
+            if (role == TransportRole::Receiver) {
+                owner_local = fan_in;
+            } else {
+                owner_local = !fan_in;
+            }
+        }
+
+        // A standalone publisher binds local under owner=local; an adapter uses
+        // local for publishing there, so its subscriber takes the peer end.
+        const bool publisher_binds = owner_local;
+        const bool subscriber_binds = is_adapter ? !owner_local : owner_local;
+        if ((is_sender && publisher_binds && !has_local) ||
+            (is_receiver && subscriber_binds && !has_local)) {
             error = "parameter 'local_address' is required for transport 'zmq'";
             return {};
         }
-        if (owns_peer && peer.empty()) {
+        if ((is_sender && !publisher_binds && !has_peer) ||
+            (is_receiver && !subscriber_binds && !has_peer)) {
             error = "parameter 'peer_address' is required for transport 'zmq'";
             return {};
         }
@@ -186,12 +242,22 @@ std::string resolve_transport_uri(
             topic.push_back(kHex[(byte >> 4) & 0x0fu]);
             topic.push_back(kHex[byte & 0x0fu]);
         }
+        const char* mode_text = "fan-out";
+        if (mode == ChannelMode::Single) {
+            mode_text = "single";
+        } else if (fan_in) {
+            mode_text = "fan-in";
+        }
         std::string uri = "zmq://" + effective_local + "?";
         if (!peer.empty()) {
             uri += "peer=" + peer + "&";
         }
         uri += std::string("role=") + role_text + "&topic=" + topic +
-               "&mode=" + (fan_in ? "fan-in" : "fan-out");
+               "&mode=" + mode_text;
+        if (is_sender || is_receiver) {
+            uri += std::string("&owner=") +
+                   (owner_local ? "local" : "peer");
+        }
         return uri;
     }
     if (local.empty()) {
@@ -263,6 +329,149 @@ const char* type_name(DataType type) {
     return "unknown";
 }
 
+const char* fill_name(FillStrategy strategy) {
+    switch (strategy) {
+        case FillStrategy::LastValid:
+            return "last-valid";
+        case FillStrategy::Null:
+            return "null";
+        case FillStrategy::Start:
+            return "start";
+        case FillStrategy::Error:
+            return "error";
+    }
+    return "unknown";
+}
+
+// Build the value a fill strategy writes for one signal.  `Start` copies the
+// authored initial value into the signal's declared type; `Null` uses NaN for
+// Real, 0 for Integer, false for Boolean and the empty string for String.
+Value fill_value(const pyfmi_interop::SignalDescriptor& signal,
+                 FillStrategy strategy) {
+    Value value;
+    value.type = signal.type;
+    if (strategy == FillStrategy::Start) {
+        switch (signal.type) {
+            case DataType::Real:
+                value.real_value = signal.initial.real_value;
+                break;
+            case DataType::Integer:
+                value.integer_value = signal.initial.integer_value;
+                break;
+            case DataType::Boolean:
+                value.boolean_value = signal.initial.boolean_value;
+                break;
+            case DataType::String:
+                value.string_value = signal.initial.string_value;
+                break;
+        }
+        return value;
+    }
+    switch (signal.type) {
+        case DataType::Real:
+            value.real_value = std::numeric_limits<double>::quiet_NaN();
+            break;
+        case DataType::Integer:
+            value.integer_value = 0;
+            break;
+        case DataType::Boolean:
+            value.boolean_value = false;
+            break;
+        case DataType::String:
+            break;
+    }
+    return value;
+}
+
+void mark_input_set(InstanceState* instance, fmi2ValueReference value_reference) {
+    for (std::size_t index = 0; index < instance->input_signals.size(); ++index) {
+        if (instance->input_signals[index]->value_reference == value_reference) {
+            instance->input_set[index] = 1;
+            return;
+        }
+    }
+}
+
+// Sender gap fill applies only to inputs the caller did not set since the
+// previous step.  `last-valid` holds, which means no write at all.
+fmi2Status apply_sender_fill(InstanceState* instance) {
+    const FillStrategy strategy = instance->fill_strategy;
+    if (strategy == FillStrategy::LastValid) {
+        return fmi2OK;
+    }
+    if (strategy == FillStrategy::Error) {
+        for (std::size_t index = 0; index < instance->input_set.size(); ++index) {
+            if (instance->input_set[index] == 0) {
+                return report_error(
+                    instance,
+                    "fmi2DoStep: fill strategy 'error' cannot fill untouched "
+                    "input '" +
+                        instance->input_signals[index]->name + "'");
+            }
+        }
+        return fmi2OK;
+    }
+    for (std::size_t index = 0; index < instance->input_signals.size(); ++index) {
+        if (instance->input_set[index] != 0) {
+            continue;
+        }
+        const pyfmi_interop::SignalDescriptor& signal =
+            *instance->input_signals[index];
+        if (!instance->model->write(signal.value_reference,
+                                    fill_value(signal, strategy))) {
+            return report_error(instance,
+                                "fmi2DoStep: fill strategy '" +
+                                    std::string(fill_name(strategy)) +
+                                    "' cannot write input '" + signal.name + "'");
+        }
+    }
+    return fmi2OK;
+}
+
+// Receiver gap fill applies to every output when no frame was available.  A
+// rejected frame suppresses fill, so previous values are held.
+fmi2Status apply_receiver_fill(InstanceState* instance) {
+    const FillStrategy strategy = instance->fill_strategy;
+    if (strategy == FillStrategy::LastValid) {
+        return fmi2OK;
+    }
+    if (strategy == FillStrategy::Error) {
+        for (const auto& signal : instance->model->signals()) {
+            if (signal.direction == Direction::Output) {
+                return report_error(
+                    instance,
+                    "fmi2DoStep: fill strategy 'error' has no frame for output '" +
+                        signal.name + "'");
+            }
+        }
+        return fmi2OK;
+    }
+    instance->fill_sample.clear_valid();
+    instance->fill_sample.simulation_time = instance->current_time;
+    bool any = false;
+    for (const auto& signal : instance->model->signals()) {
+        if (signal.direction != Direction::Output) {
+            continue;
+        }
+        if (static_cast<std::size_t>(signal.value_reference) >=
+            instance->fill_sample.values.size()) {
+            continue;
+        }
+        instance->fill_sample.values[signal.value_reference] =
+            fill_value(signal, strategy);
+        instance->fill_sample.valid[signal.value_reference] = 1;
+        any = true;
+    }
+    if (any && !instance->model->consume(instance->fill_sample)) {
+        return report_error(instance,
+                            "fmi2DoStep: fill strategy '" +
+                                std::string(fill_name(strategy)) +
+                                "' was rejected by the model");
+    }
+    instance->fill_sample.clear_valid();
+    return fmi2OK;
+}
+
 }  // namespace
 
 extern "C" {
@@ -330,6 +539,24 @@ fmi2Component fmi2Instantiate(fmi2String instanceName, fmi2Type fmuType,
     if (instance->codec != nullptr) {
         instance->role = instance->codec->transport_role();
         instance->mode = instance->codec->channel_mode();
+        instance->queue_strategy = instance->codec->queue_strategy();
+        instance->queue_capacity = instance->codec->queue_capacity();
+        instance->fill_strategy = instance->codec->fill_strategy();
+        for (const auto& signal : model->signals()) {
+            if (signal.direction == Direction::Input) {
+                instance->input_signals.push_back(&signal);
+            }
+        }
+        instance->input_set.assign(instance->input_signals.size(), 0);
+        std::size_t fill_size = 0;
+        for (const auto& signal : model->signals()) {
+            const std::size_t needed =
+                static_cast<std::size_t>(signal.value_reference) + 1u;
+            if (needed > fill_size) {
+                fill_size = needed;
+            }
+        }
+        instance->fill_sample.resize(fill_size);
     }
     if (instance->role != TransportRole::None &&
         !instance->codec->wire_model_id(instance->model_id)) {
@@ -395,6 +622,20 @@ fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
         return fmi2Error;
     }
 
+    const std::string failure = parameter_text(instance->model, "failure_strategy");
+    if (failure.empty() || failure == "best-effort") {
+        instance->failure_strategy = FailureStrategy::BestEffort;
+    } else if (failure == "strict") {
+        instance->failure_strategy = FailureStrategy::Strict;
+    } else {
+        return report_error(instance,
+                            "fmi2ExitInitializationMode: parameter 'failure_strategy' "
+                            "value '" +
+                                failure +
+                                "' is not accepted; accepted values: best-effort, "
+                                "strict");
+    }
+
     if (instance->role != TransportRole::None) {
         if (instance->transport) {
             instance->transport->finalize();
@@ -448,6 +689,12 @@ fmi2Status fmi2Reset(fmi2Component c) {
     instance->model->reset();
     instance->sequence = 0;
     instance->receive_misses = 0;
+    instance->frame_queue.clear();
+    instance->drain_buffer.clear();
+    instance->queue_depth = 0;
+    instance->input_set.assign(instance->input_signals.size(), 0);
+    instance->fill_sample.clear_valid();
+    instance->failure_strategy = FailureStrategy::BestEffort;
     instance->in_initialization_mode = false;
     instance->initialized = false;
     instance->terminated = false;
@@ -490,6 +737,13 @@ fmi2Status fmi2GetInteger(fmi2Component c, const fmi2ValueReference vr[], size_t
     }
 
     for (size_t index = 0; index < nvr; ++index) {
+        if (vr[index] == kQueueDepthValueReference &&
+            (instance->role == TransportRole::Receiver ||
+             instance->role == TransportRole::Adapter) &&
+            instance->queue_strategy != QueueStrategy::Latest) {
+            value[index] = static_cast<fmi2Integer>(instance->queue_depth);
+            continue;
+        }
         Value result;
         if (!instance->model->read(vr[index], result)) {
             return report_error(instance, "fmi2GetInteger: unknown value reference " +
@@ -574,6 +828,7 @@ fmi2Status fmi2SetReal(fmi2Component c, const fmi2ValueReference vr[], size_t nv
                                               std::to_string(vr[index]) +
                                               " cannot be written");
         }
+        mark_input_set(instance, vr[index]);
     }
     return fmi2OK;
 }
@@ -597,6 +852,7 @@ fmi2Status fmi2SetInteger(fmi2Component c, const fmi2ValueReference vr[], size_t
                                               std::to_string(vr[index]) +
                                               " cannot be written");
         }
+        mark_input_set(instance, vr[index]);
     }
     return fmi2OK;
 }
@@ -620,6 +876,7 @@ fmi2Status fmi2SetBoolean(fmi2Component c, const fmi2ValueReference vr[], size_t
                                               std::to_string(vr[index]) +
                                               " cannot be written");
         }
+        mark_input_set(instance, vr[index]);
     }
     return fmi2OK;
 }
@@ -646,6 +903,7 @@ fmi2Status fmi2SetString(fmi2Component c, const fmi2ValueReference vr[], size_t 
                                               std::to_string(vr[index]) +
                                               " cannot be written");
         }
+        mark_input_set(instance, vr[index]);
     }
     return fmi2OK;
 }
@@ -803,83 +1061,176 @@ fmi2Status fmi2DoStep(fmi2Component c, fmi2Real currentCommunicationPoint,
     }
 
     // Synchronous by design: no background thread and no step queue.  The
-    // role decides whether a byte frame is received and/or sent around the
+    // role decides whether frames are drained, applied and/or sent around the
     // model step; `None` is exactly the historical step-only path.
     auto step_model = [&]() {
         instance->model->step(currentCommunicationPoint, communicationStepSize);
     };
 
-    auto receive_and_apply = [&]() {
-        if (instance->transport == nullptr || instance->codec == nullptr) {
-            return;
+    auto record_rejection = [&](const char* what) {
+        if (instance->logging_on) {
+            log_message(instance, fmi2Warning, "transport",
+                        std::string("dropped frame: ") + what);
         }
-        std::optional<std::vector<std::byte>> frame;
-        try {
-            frame = instance->transport->receive();
-        } catch (const std::exception& error) {
-            instance->transport->record_format_error();
-            if (instance->logging_on) {
-                log_message(instance, fmi2Warning, "transport",
-                            "receive failed: " + std::string(error.what()));
-            }
-            ++instance->receive_misses;
-            return;
-        }
-        if (!frame) {
-            // No inbound frame: hold the previous input values.  They are
-            // never cleared or replaced with NaN.
-            ++instance->receive_misses;
-            return;
-        }
+    };
 
-        const std::string_view buffer(reinterpret_cast<const char*>(frame->data()),
-                                      frame->size());
-        const wire::DecodeResult decoded = wire::decode_frame(buffer);
-        if (!decoded) {
-            if (decoded.error.code == wire::ErrorCode::HeaderChecksumError ||
-                decoded.error.code == wire::ErrorCode::PayloadChecksumError) {
-                instance->transport->record_crc_error();
-            } else {
-                instance->transport->record_format_error();
-            }
-            if (instance->logging_on) {
-                log_message(instance, fmi2Warning, "transport",
-                            "dropped frame: " + decoded.error.message);
-            }
-            return;
-        }
-        if (decoded.frame.header.model_id != instance->model_id) {
-            instance->transport->record_model_id_mismatch();
-            if (instance->logging_on) {
-                log_message(instance, fmi2Warning, "transport",
-                            "dropped frame: model id mismatch");
-            }
-            return;
-        }
-        if (decoded.frame.header.payload_format != instance->codec->payload_format()) {
-            instance->transport->record_format_error();
-            if (instance->logging_on) {
-                log_message(instance, fmi2Warning, "transport",
-                            "dropped frame: payload format " +
-                                std::string(wire::payload_format_name(
-                                    decoded.frame.header.payload_format)) +
-                                " does not match " +
-                                wire::payload_format_name(instance->codec->payload_format()));
-            }
-            return;
-        }
-
-        const std::string_view payload(
-            reinterpret_cast<const char*>(decoded.frame.payload.data()),
-            decoded.frame.payload.size());
+    auto apply_payload = [&](const std::vector<std::byte>& payload) -> bool {
+        const std::string_view view(
+            reinterpret_cast<const char*>(payload.data()), payload.size());
         std::string error;
-        if (!instance->codec->decode_wire_payload(payload, error)) {
+        if (!instance->codec->decode_wire_payload(view, error)) {
             instance->transport->record_format_error();
             if (instance->logging_on) {
                 log_message(instance, fmi2Warning, "transport",
                             "dropped payload: " + error);
             }
+            return false;
         }
+        return true;
+    };
+
+    // Drain every available frame and validate header, model id and payload
+    // format before the delivery strategy sees it.  `had_activity` is set for
+    // any frame or receive failure, so a rejection suppresses gap fill.
+    auto drain_and_validate = [&](std::vector<std::vector<std::byte>>& accepted,
+                                  bool& had_activity) -> fmi2Status {
+        accepted.clear();
+        had_activity = false;
+        instance->drain_buffer.clear();
+        try {
+            instance->transport->receive_available(instance->drain_buffer);
+        } catch (const std::exception& error) {
+            had_activity = true;
+            ++instance->receive_misses;
+            if (instance->logging_on) {
+                log_message(instance, fmi2Warning, "transport",
+                            "receive failed: " + std::string(error.what()));
+            }
+            if (instance->failure_strategy == FailureStrategy::Strict) {
+                return report_error(instance,
+                                    "fmi2DoStep: transport receive failed: " +
+                                        std::string(error.what()));
+            }
+            return fmi2OK;
+        }
+        if (!instance->drain_buffer.empty()) {
+            had_activity = true;
+        }
+        std::size_t rejected = 0;
+        for (auto& raw : instance->drain_buffer) {
+            const std::string_view buffer(
+                reinterpret_cast<const char*>(raw.data()), raw.size());
+            const wire::DecodeResult decoded = wire::decode_frame(buffer);
+            if (!decoded) {
+                if (decoded.error.code == wire::ErrorCode::HeaderChecksumError ||
+                    decoded.error.code == wire::ErrorCode::PayloadChecksumError) {
+                    instance->transport->record_crc_error();
+                } else {
+                    instance->transport->record_format_error();
+                }
+                record_rejection(decoded.error.message.c_str());
+                ++rejected;
+                continue;
+            }
+            if (decoded.frame.header.model_id != instance->model_id) {
+                instance->transport->record_model_id_mismatch();
+                record_rejection("model id mismatch");
+                ++rejected;
+                continue;
+            }
+            if (decoded.frame.header.payload_format !=
+                instance->codec->payload_format()) {
+                instance->transport->record_format_error();
+                record_rejection("payload format mismatch");
+                ++rejected;
+                continue;
+            }
+            const auto* payload_begin =
+                reinterpret_cast<const std::byte*>(decoded.frame.payload.data());
+            accepted.emplace_back(payload_begin,
+                                  payload_begin + decoded.frame.payload.size());
+        }
+        if (rejected != 0 &&
+            instance->failure_strategy == FailureStrategy::Strict) {
+            return report_error(instance,
+                                "fmi2DoStep: " + std::to_string(rejected) +
+                                    " frame(s) rejected");
+        }
+        if (accepted.empty() && rejected == 0) {
+            ++instance->receive_misses;
+        }
+        return fmi2OK;
+    };
+
+    // Receiver side: drain, then apply newest (latest) or one oldest (FIFO).
+    // `receiver_gap` is true only when no frame arrived at all, so fill never
+    // masks a rejection or a receive failure.
+    bool receiver_gap = false;
+    auto receive_and_apply = [&]() -> fmi2Status {
+        receiver_gap = false;
+        if (instance->transport == nullptr || instance->codec == nullptr) {
+            return fmi2OK;
+        }
+        std::vector<std::vector<std::byte>> accepted;
+        bool had_activity = false;
+        const fmi2Status drained = drain_and_validate(accepted, had_activity);
+        if (drained != fmi2OK) {
+            return drained;
+        }
+
+        bool applied = false;
+        if (instance->queue_strategy == QueueStrategy::Latest) {
+            if (!accepted.empty()) {
+                applied = apply_payload(accepted.back());
+                if (!applied &&
+                    instance->failure_strategy == FailureStrategy::Strict) {
+                    return report_error(
+                        instance, "fmi2DoStep: newest frame rejected");
+                }
+            }
+            instance->queue_depth = 0;
+        } else {
+            for (auto& payload : accepted) {
+                const bool room =
+                    instance->frame_queue.size() < instance->queue_capacity;
+                if (room) {
+                    instance->frame_queue.push_back(std::move(payload));
+                    continue;
+                }
+                switch (instance->queue_strategy) {
+                    case QueueStrategy::FifoDropOldest:
+                        if (!instance->frame_queue.empty()) {
+                            instance->frame_queue.pop_front();
+                            instance->frame_queue.push_back(std::move(payload));
+                        }
+                        break;
+                    case QueueStrategy::FifoDropNewest:
+                        break;
+                    case QueueStrategy::FifoError:
+                        return report_error(
+                            instance,
+                            "fmi2DoStep: queue 'fifo-error' is full (capacity " +
+                                std::to_string(instance->queue_capacity) + ")");
+                    case QueueStrategy::Latest:
+                        break;
+                }
+            }
+            if (!instance->frame_queue.empty()) {
+                std::vector<std::byte> payload =
+                    std::move(instance->frame_queue.front());
+                instance->frame_queue.pop_front();
+                applied = apply_payload(payload);
+                if (!applied &&
+                    instance->failure_strategy == FailureStrategy::Strict) {
+                    return report_error(instance,
+                                        "fmi2DoStep: queued frame rejected");
+                }
+            }
+            instance->queue_depth =
+                static_cast<std::uint32_t>(instance->frame_queue.size());
+        }
+        receiver_gap = !had_activity && !applied;
+        return fmi2OK;
     };
 
     auto publish_and_send = [&]() -> fmi2Status {
@@ -909,9 +1260,15 @@ fmi2Status fmi2DoStep(fmi2Component c, fmi2Real currentCommunicationPoint,
             reinterpret_cast<const std::byte*>(encoded.frame.data()),
             encoded.frame.size());
         try {
-            if (!instance->transport->send(bytes) && instance->logging_on) {
-                log_message(instance, fmi2Warning, "transport",
-                            "send skipped: the transport would block");
+            if (!instance->transport->send(bytes)) {
+                if (instance->failure_strategy == FailureStrategy::Strict) {
+                    return report_error(instance,
+                                        "fmi2DoStep: peer unavailable");
+                }
+                if (instance->logging_on) {
+                    log_message(instance, fmi2Warning, "transport",
+                                "send skipped: peer unavailable");
+                }
             }
         } catch (const std::exception& send_error) {
             return report_error(instance, "fmi2DoStep: transport send failed: " +
@@ -925,23 +1282,41 @@ fmi2Status fmi2DoStep(fmi2Component c, fmi2Real currentCommunicationPoint,
             step_model();
             break;
         case TransportRole::Sender:
+            if (apply_sender_fill(instance) != fmi2OK) {
+                return fmi2Error;
+            }
             step_model();
             if (publish_and_send() != fmi2OK) {
                 return fmi2Error;
             }
             break;
         case TransportRole::Receiver:
-            receive_and_apply();
+            if (receive_and_apply() != fmi2OK) {
+                return fmi2Error;
+            }
             step_model();
+            if (receiver_gap && apply_receiver_fill(instance) != fmi2OK) {
+                return fmi2Error;
+            }
             break;
         case TransportRole::Adapter:
-            receive_and_apply();
+            if (receive_and_apply() != fmi2OK) {
+                return fmi2Error;
+            }
+            if (apply_sender_fill(instance) != fmi2OK) {
+                return fmi2Error;
+            }
             step_model();
+            if (receiver_gap && apply_receiver_fill(instance) != fmi2OK) {
+                return fmi2Error;
+            }
             if (publish_and_send() != fmi2OK) {
                 return fmi2Error;
             }
             break;
     }
+
+    instance->input_set.assign(instance->input_set.size(), 0);
 
     instance->current_time = currentCommunicationPoint + communicationStepSize;
     instance->last_successful_time = instance->current_time;

@@ -17,6 +17,13 @@ from .builder import build_model
 from .codegen import generate_model
 from .core import BuildConfig
 from .core.channel import MODES
+from .core.delivery import (
+    DEFAULT_FILL,
+    DEFAULT_QUEUE,
+    DEFAULT_QUEUE_CAPACITY,
+    FILL_STRATEGIES,
+    QUEUE_STRATEGIES,
+)
 from .ir import ModelDefinition, model_from_dict
 from .packaging import package_fmu
 from .roles import ROLES
@@ -80,6 +87,24 @@ def build_parser() -> argparse.ArgumentParser:
         default="fan-out",
         help="Build-time channel mode (default: fan-out).",
     )
+    generate_parser.add_argument(
+        "--queue",
+        choices=QUEUE_STRATEGIES,
+        default=DEFAULT_QUEUE,
+        help="Receiver delivery path (default: latest).",
+    )
+    generate_parser.add_argument(
+        "--queue-capacity",
+        type=int,
+        default=DEFAULT_QUEUE_CAPACITY,
+        help="Bound for a FIFO queue (default: 16).",
+    )
+    generate_parser.add_argument(
+        "--fill",
+        choices=FILL_STRATEGIES,
+        default=DEFAULT_FILL,
+        help="Gap fill for a sender or receiver (default: last-valid).",
+    )
     build_parser_ = subparsers.add_parser(
         "build",
         help="Build a generated model source tree.",
@@ -140,6 +165,9 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 serialization=args.serialization,
                 role=args.role,
                 mode=args.mode,
+                queue=args.queue,
+                queue_capacity=args.queue_capacity,
+                fill=args.fill,
             ),
         )
         print(f"Generated model sources at {target}")
@@ -201,16 +229,20 @@ def _print_model(model: ModelDefinition) -> None:
     if model.serialization:
         print(f"serialization: {model.serialization}")
     print(f"signals: {len(model.signals)}")
-    for signal in sorted(model.signals, key=lambda item: item.value_reference):
-        details = [f"{signal.data_type.value}", f"{signal.direction.value}"]
+    for signal in sorted(
+        model.signals, key=lambda item: (item.fmi_value_reference, item.name)
+    ):
+        details = [
+            f"fmi_vr={signal.fmi_value_reference}",
+            f"wire_field={signal.value_reference}",
+            f"{signal.data_type.value}",
+            f"{signal.direction.value}",
+        ]
         if signal.unit:
             details.append(f"unit={signal.unit}")
         if signal.rate_hz is not None:
             details.append(f"rate_hz={signal.rate_hz!r}")
-        print(
-            f"  {signal.value_reference}: {signal.name} "
-            f"({', '.join(details)})"
-        )
+        print(f"  {signal.name} ({', '.join(details)})")
     print(f"rate_groups: {len(model.rate_groups)}")
     for group in sorted(model.rate_groups, key=lambda item: item.name):
         print(

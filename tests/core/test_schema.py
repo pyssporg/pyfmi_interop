@@ -276,12 +276,15 @@ def test_schema_entries_use_the_requested_directory():
     }
 
 
-def test_packed_and_opaque_bundles_have_no_proto():
-    for name in ("packed", "opaque"):
-        entries = schema_entries(
-            make_model(), prefix="binaries/linux64", serialization=name
-        )
-        assert set(entries) == {"binaries/linux64/wire.json"}
+def test_packed_bundle_has_no_proto():
+    entries = schema_entries(
+        make_model(), prefix="binaries/linux64", serialization="packed"
+    )
+    assert set(entries) == {"binaries/linux64/wire.json"}
+    opaque = schema_entries(
+        make_model(), prefix="binaries/linux64", serialization="opaque"
+    )
+    assert set(opaque) == {"binaries/linux64/wire.json"}
 
 
 def test_non_projectable_signal_raises_instead_of_being_dropped():

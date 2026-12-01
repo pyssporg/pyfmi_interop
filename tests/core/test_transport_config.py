@@ -76,8 +76,7 @@ def test_packed_transport_descriptor_describes_the_parameter_contract(tmp_path):
         "transport",
         "local_address",
         "peer_address",
-        "queue_depth",
-        "deadline_s",
+        "failure_strategy",
     ]
     assert transport["role"] == packed_model["role"] == "sender"
     assert transport["mode"] == packed_model["mode"] == "fan-out"

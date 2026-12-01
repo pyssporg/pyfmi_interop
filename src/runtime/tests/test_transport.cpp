@@ -200,6 +200,40 @@ int main() {
         if (!modelled.mode || *modelled.mode != "fan-in") {
             return fail("zmq URI mode=fan-in");
         }
+        const auto single = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
+            "&mode=single");
+        if (!single.mode || *single.mode != "single") {
+            return fail("zmq URI mode=single");
+        }
+        const auto owner_local = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
+            "&owner=local");
+        if (!owner_local.owner || *owner_local.owner != "local") {
+            return fail("zmq URI owner=local");
+        }
+        const auto owner_peer = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=sender&topic=0011223344556677"
+            "&owner=peer");
+        if (!owner_peer.owner || *owner_peer.owner != "peer") {
+            return fail("zmq URI owner=peer");
+        }
+        if (defaulted.owner.has_value()) {
+            return fail("zmq URI without owner must stay unspecified");
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
+                "&owner=sideways");
+            return fail("unknown zmq owner must be rejected");
+        } catch (const TransportError&) {
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "udp://127.0.0.1:5000?owner=local");
+            return fail("owner must be rejected on a non-zmq URI");
+        } catch (const TransportError&) {
+        }
         try {
             (void)pyfmi_interop::transport::parse_uri(
                 "udp://127.0.0.1:5000?mode=fan-in");
@@ -217,22 +251,29 @@ int main() {
 
     const std::vector<std::uint8_t> expected = sample_frame();
 
-    // Loopback byte round trip and stale drop.  Constructing the class
+    // Loopback byte round trip and FIFO ordering.  Constructing the class
     // directly also keeps its registration object linked in this test binary.
     {
         LoopbackTransport loopback;
         std::vector<std::byte> first(expected.size(), std::byte{0x01});
         std::vector<std::byte> second = to_bytes(expected);
-        if (!loopback.send(first) || !loopback.send(second)) {
+        std::vector<std::byte> third(expected.size(), std::byte{0x03});
+        if (!loopback.send(first) || !loopback.send(second) ||
+            !loopback.send(third)) {
             return fail("loopback send");
         }
         const auto received = loopback.receive();
-        if (!equals(received, expected)) {
-            return fail("loopback round trip");
+        if (!received || *received != first) {
+            return fail("loopback must return the oldest frame");
+        }
+        std::vector<std::vector<std::byte>> drained;
+        loopback.receive_available(drained);
+        if (drained.size() != 2 || drained[0] != second || drained[1] != third) {
+            return fail("loopback receive_available arrival order");
         }
         const TransportStats stats = loopback.stats();
-        if (stats.frames_sent != 2 || stats.frames_received != 1 ||
-            stats.dropped_stale != 1) {
+        if (stats.frames_sent != 3 || stats.frames_received != 3 ||
+            stats.dropped_stale != 0) {
             return fail("loopback stats");
         }
     }
@@ -244,20 +285,27 @@ int main() {
         UdpTransport sender;
         sender.initialize("udp://127.0.0.1:0?peer=127.0.0.1:" +
                           std::to_string(receiver.bound_port()));
-        if (!sender.send(to_bytes(expected))) {
+        std::vector<std::byte> second = to_bytes(expected);
+        second.push_back(std::byte{0x7f});
+        std::vector<std::byte> third = to_bytes(expected);
+        third.push_back(std::byte{0x7e});
+        if (!sender.send(to_bytes(expected)) || !sender.send(second) ||
+            !sender.send(third)) {
             return fail("udp send");
         }
-        std::optional<std::vector<std::byte>> received;
-        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
-            received = receiver.receive();
-            if (!received) {
+        std::vector<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && received.size() < 3; ++attempt) {
+            receiver.receive_available(received);
+            if (received.size() < 3) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
-        if (!equals(received, expected)) {
-            return fail("udp round trip");
+        if (received.size() != 3 || received[0] != to_bytes(expected) ||
+            received[1] != second || received[2] != third) {
+            return fail("udp FIFO arrival order");
         }
-        if (sender.stats().frames_sent != 1 || receiver.stats().frames_received != 1) {
+        if (sender.stats().frames_sent != 3 || receiver.stats().frames_received != 3 ||
+            receiver.stats().dropped_stale != 0) {
             return fail("udp stats");
         }
 
@@ -304,6 +352,25 @@ int main() {
         if (server.stats().frames_received != 1) {
             ::close(client);
             return fail("tcp stats");
+        }
+
+        // Two more complete frames in one stream burst must both queue.
+        std::vector<std::uint8_t> burst = expected;
+        burst.insert(burst.end(), expected.begin(), expected.end());
+        if (!send_all(client, burst.data(), burst.size())) {
+            ::close(client);
+            return fail("tcp burst write");
+        }
+        std::vector<std::vector<std::byte>> queued;
+        for (int attempt = 0; attempt < 2000 && queued.size() < 2; ++attempt) {
+            server.receive_available(queued);
+            if (queued.size() < 2) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (queued.size() != 2) {
+            ::close(client);
+            return fail("tcp extraction must enqueue every complete frame");
         }
 
         // Server -> client send path.
@@ -372,12 +439,24 @@ int main() {
         receiver.initialize("unix://" + receiver_name);
         UnixTransport sender;
         sender.initialize("unix://" + sender_name + "?peer=" + receiver_name);
-        if (!sender.send(to_bytes(expected))) {
+        std::vector<std::byte> second = to_bytes(expected);
+        second.push_back(std::byte{0x42});
+        std::vector<std::byte> third = to_bytes(expected);
+        third.push_back(std::byte{0x43});
+        if (!sender.send(to_bytes(expected)) || !sender.send(second) ||
+            !sender.send(third)) {
             return fail("unix abstract send");
         }
-        const auto received = receive_retry(receiver);
-        if (!equals(received, expected)) {
-            return fail("unix abstract round trip");
+        std::vector<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && received.size() < 3; ++attempt) {
+            receiver.receive_available(received);
+            if (received.size() < 3) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (received.size() != 3 || received[0] != to_bytes(expected) ||
+            received[1] != second || received[2] != third) {
+            return fail("unix abstract FIFO arrival order");
         }
     }
 
@@ -475,6 +554,78 @@ int main() {
         other.finalize();
     }
 
+    // ZeroMQ fan-out with reversed ownership: the subscriber binds its local
+    // endpoint and the publisher connects to it.
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq reversed fan-out free port");
+        }
+        const std::string topic = "0011223344556677";
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport receiver;
+        receiver.initialize("zmq://" + endpoint + "?role=receiver&topic=" +
+                            topic + "&mode=fan-out&owner=local");
+        if (receiver.receive()) {
+            return fail("zmq reversed fan-out receive before send must be empty");
+        }
+
+        ZmqTransport sender;
+        sender.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                          "&role=sender&topic=" + topic +
+                          "&mode=fan-out&owner=peer");
+
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            if (!sender.send(to_bytes(expected))) {
+                return fail("zmq reversed fan-out send");
+            }
+            received = receiver.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals(received, expected)) {
+            return fail("zmq reversed fan-out round trip");
+        }
+        sender.finalize();
+        receiver.finalize();
+    }
+
+    // ZeroMQ single mode uses the same publisher-binds arrangement as fan-out.
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq single free port");
+        }
+        const std::string topic = "0011223344556677";
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport receiver;
+        receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                            "&role=receiver&topic=" + topic + "&mode=single");
+        ZmqTransport sender;
+        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic +
+                          "&mode=single");
+
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            if (!sender.send(to_bytes(expected))) {
+                return fail("zmq single send");
+            }
+            received = receiver.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals(received, expected)) {
+            return fail("zmq single round trip");
+        }
+        sender.finalize();
+        receiver.finalize();
+    }
+
     // ZeroMQ fan-in: the receiver XSUB-binds, a late sender PUB-connects, and
     // the subscription is replayed on attach so the frame arrives.
     {
@@ -512,6 +663,50 @@ int main() {
         if (sender.stats().frames_sent == 0 ||
             receiver.stats().frames_received != 1) {
             return fail("zmq fan-in stats");
+        }
+
+        sender.finalize();
+        receiver.finalize();
+    }
+
+    // ZeroMQ fan-in with reversed ownership: the sender XPUB-binds and the
+    // receiver XSUB-connects; the monitor replays the subscription on attach.
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq reversed fan-in free port");
+        }
+        const std::string topic = "0011223344556677";
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport receiver;
+        receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                            "&role=receiver&topic=" + topic +
+                            "&mode=fan-in&owner=peer");
+        if (receiver.receive()) {
+            return fail("zmq reversed fan-in receive before send must be empty");
+        }
+
+        ZmqTransport sender;
+        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic +
+                          "&mode=fan-in&owner=local");
+
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            if (!sender.send(to_bytes(expected))) {
+                return fail("zmq reversed fan-in send");
+            }
+            received = receiver.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals(received, expected)) {
+            return fail("zmq reversed fan-in round trip");
+        }
+        if (sender.stats().frames_sent == 0 ||
+            receiver.stats().frames_received != 1) {
+            return fail("zmq reversed fan-in stats");
         }
 
         sender.finalize();

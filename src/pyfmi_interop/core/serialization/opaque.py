@@ -1,8 +1,10 @@
 """Opaque payload backend: no schema, no codec, bytes pass through.
 
-The user's ``user_step`` (or an external producer) supplies the payload; this
+The caller's ``user_step`` or an external producer supplies the payload; this
 repository only frames it.  ``format_id`` is ``0`` so a decoder can tell an
-opaque frame from protobuf (``1``) or packed (``2``).
+opaque frame from protobuf (``1``) or packed (``2``).  The backend is known but
+unsupported as a runtime wire contract: it emits only ``wire.json`` and no
+generated codec.
 """
 
 from __future__ import annotations

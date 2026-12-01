@@ -80,7 +80,7 @@ int main() {
         return fail("Sample::clear_valid");
     }
 
-    // Loopback byte round trip and stale drop.
+    // Loopback byte round trip and FIFO ordering.  The transport never drops.
     LoopbackTransport loopback;
     loopback.initialize("loopback");
     const std::vector<std::byte> outbound{std::byte{0x01}, std::byte{0x02},
@@ -92,11 +92,21 @@ int main() {
     if (!inbound || *inbound != outbound) {
         return fail("loopback round-trip bytes");
     }
-    if (!loopback.send(outbound) || !loopback.send(outbound) ||
-        loopback.stats().dropped_stale != 1) {
-        return fail("loopback stale frame accounting");
+    const std::vector<std::byte> second{std::byte{0x04}};
+    const std::vector<std::byte> third{std::byte{0x05}};
+    if (!loopback.send(second) || !loopback.send(third) ||
+        loopback.stats().dropped_stale != 0) {
+        return fail("loopback must queue without dropping");
     }
-    (void)loopback.receive();
+    const auto first_out = loopback.receive();
+    if (!first_out || *first_out != second) {
+        return fail("loopback receive must return the oldest frame");
+    }
+    std::vector<std::vector<std::byte>> drained;
+    loopback.receive_available(drained);
+    if (drained.size() != 1 || drained[0] != third) {
+        return fail("loopback receive_available must drain in arrival order");
+    }
 
     // Registry: unknown names throw with the available names.
     try {

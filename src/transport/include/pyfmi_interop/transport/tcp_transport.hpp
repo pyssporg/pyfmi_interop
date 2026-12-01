@@ -26,6 +26,7 @@ public:
     void finalize() override;
     bool send(ByteSpan frame) override;
     std::optional<std::vector<std::byte>> receive() override;
+    void receive_available(std::vector<std::vector<std::byte>>& out) override;
 
     // The actual bound port (useful when the URI asked for port 0).
     std::uint16_t bound_port() const noexcept;

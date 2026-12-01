@@ -55,6 +55,8 @@ struct Sample {
 // transport layer only ever see this interface.
 struct SignalDescriptor {
     std::string name;
+    // FMI value reference: zero-based declaration order, parameters included.
+    // Never used as a wire field.
     std::uint32_t value_reference = 0;
     DataType type = DataType::Real;
     Direction direction = Direction::Input;
@@ -63,16 +65,31 @@ struct SignalDescriptor {
     double period = 0.0;
     // Fixed capacity for string signals (0 for numeric types).
     std::uint32_t capacity = 0;
+    // Wire field: canonical name order 1..n over INPUT/OUTPUT signals only.
+    // Zero for parameters and addon outputs.
+    std::uint32_t wire_field = 0;
+    // Authored start value, used by the `start` fill strategy.
+    Value initial;
 };
 
 // Role of one FMU instance on the wire.  `None` is the no-transport path; the
 // generated model reports its role through wire_codec().
 enum class TransportRole { None, Sender, Receiver, Adapter };
 
-// Which end owns the bind side of one channel.  FanOut is the historical
-// publisher-binds arrangement; FanIn makes the receiver bind so many senders can
-// connect.  It is a build choice baked into the generated model.
-enum class ChannelMode { FanOut, FanIn };
+// Channel topology baked into one artifact.  Single is one-to-one, FanOut is
+// one-to-many, FanIn is many-to-one.  Ownership is separate: FanOut and Single
+// bind the publisher side; FanIn binds the receiver side.
+enum class ChannelMode { Single, FanOut, FanIn };
+
+// Receiver delivery path.  Latest replaces outputs with the newest frame;
+// the FIFO variants queue frames and apply one oldest frame per step.
+enum class QueueStrategy { Latest, FifoDropOldest, FifoDropNewest, FifoError };
+
+// Gap fill for a sender with no new set calls or a receiver with no frame.
+enum class FillStrategy { LastValid, Null, Start, Error };
+
+// Runtime recovery policy for the classes CP-014 marks recoverable.
+enum class FailureStrategy { BestEffort, Strict };
 
 // Optional interface implemented by a generated model that can encode and
 // decode its own payload.  The FMI facade only frames bytes; it never knows
@@ -83,9 +100,15 @@ public:
 
     virtual TransportRole transport_role() const = 0;
 
-    // Channel ownership baked into the generated model.  The default keeps
+    // Channel topology baked into the generated model.  The default keeps
     // out-of-tree codecs compiling and preserves the historical fan-out path.
     virtual ChannelMode channel_mode() const noexcept { return ChannelMode::FanOut; }
+
+    // Build-time receiver delivery policy.  The facade owns the queue; the
+    // codec only reports what the artifact was built for.
+    virtual QueueStrategy queue_strategy() const noexcept { return QueueStrategy::Latest; }
+    virtual std::uint32_t queue_capacity() const noexcept { return 0; }
+    virtual FillStrategy fill_strategy() const noexcept { return FillStrategy::LastValid; }
 
     // Serializer this model emits and expects on receive.  It is written into
     // the envelope's payload_format field and compared before decoding.
@@ -146,8 +169,14 @@ public:
     // Transport exchange hooks.  The generated model owns sample population;
     // defaults are no-ops.  Both hooks run inside the step deadline and must
     // not allocate.
-    virtual void publish(Sample& sample) const { (void)sample; }
-    virtual void consume(const Sample& sample) { (void)sample; }
+    virtual bool publish(Sample& sample) const {
+        (void)sample;
+        return true;
+    }
+    virtual bool consume(const Sample& sample) {
+        (void)sample;
+        return true;
+    }
 };
 
 }  // namespace pyfmi_interop

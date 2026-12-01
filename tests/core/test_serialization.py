@@ -30,11 +30,16 @@ def _model() -> ir.ModelDefinition:
     )
 
 
-def test_registry_lists_the_three_backends():
+def test_registry_lists_the_three_built_in_backends():
     assert names() == ("protobuf", "packed", "opaque")
     assert get("protobuf") is protobuf.backend
     assert get("packed") is packed.backend
     assert get("opaque") is opaque.backend
+
+
+def test_opaque_is_known_but_unsupported_as_a_runtime_wire_contract():
+    assert opaque.backend.format_id == 0
+    assert wire.PayloadFormat.OPAQUE == 0
 
 
 def test_unknown_backend_is_an_error():
@@ -60,7 +65,6 @@ def test_duplicate_registration_is_an_error():
 def test_format_ids_are_stable():
     assert (protobuf.backend.name, protobuf.backend.format_id) == ("protobuf", 1)
     assert (packed.backend.name, packed.backend.format_id) == ("packed", 2)
-    assert (opaque.backend.name, opaque.backend.format_id) == ("opaque", 0)
 
 
 def test_packed_round_trip():
@@ -169,13 +173,6 @@ def test_packed_rejects_a_string_over_capacity():
     model = _model()
     with pytest.raises(ir.ProjectionError, match="capacity"):
         packed.encode(model, {"label": "too long!"})
-
-
-def test_opaque_is_a_passthrough():
-    assert opaque.encode(b"\x00\x01raw") == b"\x00\x01raw"
-    assert opaque.decode(memoryview(b"raw")) == b"raw"
-    with pytest.raises(TypeError):
-        opaque.encode("not bytes")  # type: ignore[arg-type]
 
 
 def test_payload_format_rejects_a_backend_mismatch_at_the_framing_layer():

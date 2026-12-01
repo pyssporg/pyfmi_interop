@@ -6,4 +6,4 @@ The layer states the target public build and runtime interface, the data/channel
 
 Contents: [`INDEX.md`](INDEX.md). Use cases: [`use-cases/INDEX.md`](use-cases/INDEX.md).
 
-Read next: [`../02-architecture/INDEX.md`](../02-architecture/INDEX.md).
+Read next: [`../04-verification/INDEX.md`](../04-verification/INDEX.md).

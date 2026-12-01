@@ -12,9 +12,8 @@ step loop never allocates for string storage; ``read()`` still copies into the
 ``std::string`` carried by :struct:`pyfmi_interop::Value` because that is
 the runtime ABI.
 
-The payload codec is a serialization backend concern: ``protobuf`` emits its
-own ``model_wire.cpp`` and conformance executable, ``packed`` currently emits
-the Python encoder only, and ``opaque`` emits no codec at all.
+The payload codec is a serialization backend concern: ``protobuf`` and
+``packed`` each emit their own ``model_wire.cpp`` and conformance executable.
 """
 
 from __future__ import annotations
@@ -23,19 +22,23 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..delivery import fill_strategy_enum, queue_strategy_enum
 from ..ir import DataType, Direction, ModelDefinition, Signal, fingerprint, write_model_json
 from ..roles import resolve_role
+from ..runtime_parameters import add_runtime_parameters
 from ..serialization import get as get_serialization
 from ..serialization.naming import (
     bool_initial,
     cpp_data_type,
     cpp_direction,
     float_literal,
+    initial_value_expression,
     member_name,
+    model_id_records,
     ordered_signals,
     string_literal,
     value_expression,
-    wire_signals,
+    wire_field,
 )
 from .cmake import render_cmake
 
@@ -71,8 +74,15 @@ def generate_model(
             role=config.role,
             serialization=config.serialization,
             mode=config.mode,
+            queue=config.queue,
+            queue_capacity=config.queue_capacity,
+            fill=config.fill,
         )
 
+    model = add_runtime_parameters(model)
+    # One wire projection: field numbers are canonical and never re-derived by
+    # a backend.  FMI value references keep their declaration-order identity.
+    model = model.with_value_references()
     model.validate()
     _check_types(model)
     resolved_role = resolve_role(model, model.role)
@@ -159,10 +169,11 @@ def _exposes_codec(model: ModelDefinition) -> bool:
     if model.role in (None, "none") or not model.serialization:
         return False
     try:
-        get_serialization(model.serialization)
+        backend = get_serialization(model.serialization)
     except KeyError:
         return False
-    return True
+    # The opaque backend emits only its descriptor; it has no codec to advertise.
+    return backend.name != "opaque"
 
 
 def _render_runtime_hpp(model: ModelDefinition) -> str:
@@ -197,6 +208,9 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
             "\n"
             "    pyfmi_interop::TransportRole transport_role() const override;\n"
             "    pyfmi_interop::ChannelMode channel_mode() const noexcept override;\n"
+            "    pyfmi_interop::QueueStrategy queue_strategy() const noexcept override;\n"
+            "    std::uint32_t queue_capacity() const noexcept override;\n"
+            "    pyfmi_interop::FillStrategy fill_strategy() const noexcept override;\n"
             "    pyfmi_interop::wire::PayloadFormat payload_format() const override;\n"
             "    bool wire_model_id(\n"
             "        std::array<std::uint8_t, "
@@ -267,8 +281,8 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
         + "pyfmi_interop::Value& out) const override;\n"
         + "    bool write(std::uint32_t value_reference, "
         + "const pyfmi_interop::Value& value) override;\n"
-        + "    void publish(pyfmi_interop::Sample& sample) const override;\n"
-        + "    void consume(const pyfmi_interop::Sample& sample) override;\n"
+        + "    bool publish(pyfmi_interop::Sample& sample) const override;\n"
+        + "    bool consume(const pyfmi_interop::Sample& sample) override;\n"
         + wire_members
         + parameter_members
         + "\n"
@@ -291,12 +305,16 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
 
 def _render_runtime_cpp(model: ModelDefinition) -> str:
     signals = ordered_signals(model)
-    wire = wire_signals(model)
     parameter_definitions = _render_parameter_lookups(signals)
     wire_definitions = ""
     if _exposes_codec(model):
         role = str(model.role).capitalize()
-        channel_mode = "FanIn" if model.mode == "fan-in" else "FanOut"
+        channel_mode = {
+            "single": "Single",
+            "fan-in": "FanIn",
+        }.get(model.mode, "FanOut")
+        queue_strategy = queue_strategy_enum(model.queue)
+        fill_strategy = fill_strategy_enum(model.fill)
         backend = get_serialization(str(model.serialization))
         payload_format_name = {
             "packed": "Packed",
@@ -311,10 +329,7 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
             )
         else:
             payload_format = f"pyfmi_interop::wire::PayloadFormat::{payload_format_name}"
-        records = ", ".join(
-            f"{{{signal.value_reference}u, {signal.data_type.number}u}}"
-            for signal in wire
-        )
+        records = model_id_records(model)
         wire_definitions = (
             "pyfmi_interop::TransportRole "
             "GeneratedWireCodec::transport_role() const {\n"
@@ -324,6 +339,21 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
             "pyfmi_interop::ChannelMode "
             "GeneratedWireCodec::channel_mode() const noexcept {\n"
             f"    return pyfmi_interop::ChannelMode::{channel_mode};\n"
+            "}\n"
+            "\n"
+            "pyfmi_interop::QueueStrategy "
+            "GeneratedWireCodec::queue_strategy() const noexcept {\n"
+            f"    return pyfmi_interop::QueueStrategy::{queue_strategy};\n"
+            "}\n"
+            "\n"
+            "std::uint32_t "
+            "GeneratedWireCodec::queue_capacity() const noexcept {\n"
+            f"    return {int(model.queue_capacity)}u;\n"
+            "}\n"
+            "\n"
+            "pyfmi_interop::FillStrategy "
+            "GeneratedWireCodec::fill_strategy() const noexcept {\n"
+            f"    return pyfmi_interop::FillStrategy::{fill_strategy};\n"
             "}\n"
             "\n"
             "pyfmi_interop::wire::PayloadFormat "
@@ -355,9 +385,10 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
         )
     descriptors = ",\n".join(
         "        pyfmi_interop::SignalDescriptor{"
-        + f"{string_literal(signal.name)}, {signal.value_reference}u, "
+        + f"{string_literal(signal.name)}, {signal.fmi_value_reference}u, "
         + f"{cpp_data_type(signal)}, {cpp_direction(signal)}, "
-        + f"{float_literal(signal.period_s or 0.0)}, {signal.capacity}u"
+        + f"{float_literal(signal.period_s or 0.0)}, {signal.capacity}u, "
+        + f"{wire_field(signal)}u, {initial_value_expression(signal)}"
         + "}"
         for signal in signals
     )
@@ -537,7 +568,7 @@ def _render_parameter_lookups(signals: tuple[Signal, ...]) -> str:
 
 def _read_case(signal: Signal) -> str:
     return (
-        f"        case {signal.value_reference}u:\n"
+        f"        case {signal.fmi_value_reference}u:\n"
         + f"            out = {value_expression(signal)};\n"
         + "            return true;"
     )
@@ -557,7 +588,7 @@ def _write_case(signal: Signal) -> str:
     else:
         assignment = f"            {member} = value.boolean_value;"
     return (
-        f"        case {signal.value_reference}u:\n"
+        f"        case {signal.fmi_value_reference}u:\n"
         + f"            if (value.type != {cpp_data_type(signal)}) {{\n"
         + "                return false;\n"
         + "            }\n"
@@ -614,21 +645,23 @@ def _render_bindings(model: ModelDefinition) -> str:
         + "// in neither direction and are not part of a frame.\n"
         + '#include "model_runtime.hpp"\n'
         + "\n"
-        + "void GeneratedModelRuntime::publish(pyfmi_interop::Sample& sample) const {\n"
+        + "bool GeneratedModelRuntime::publish(pyfmi_interop::Sample& sample) const {\n"
         + "    sample.simulation_time = m_simulation_time;\n"
         + publish_lines
         + "\n"
+        + "    return true;\n"
         + "}\n"
         + "\n"
-        + "void GeneratedModelRuntime::consume(const pyfmi_interop::Sample& sample) {\n"
+        + "bool GeneratedModelRuntime::consume(const pyfmi_interop::Sample& sample) {\n"
         + consume_lines
         + "\n"
+        + "    return true;\n"
         + "}\n"
     )
 
 
 def _publish_signal(signal: Signal) -> str:
-    vr = signal.value_reference
+    vr = signal.fmi_value_reference
     return (
         f"    sample.values[{vr}] = {value_expression(signal)};\n"
         f"    sample.valid[{vr}] = 1u;"
@@ -636,7 +669,7 @@ def _publish_signal(signal: Signal) -> str:
 
 
 def _consume_signal(signal: Signal) -> str:
-    vr = signal.value_reference
+    vr = signal.fmi_value_reference
     member = member_name(signal)
     if signal.data_type is DataType.STRING:
         assignment = (

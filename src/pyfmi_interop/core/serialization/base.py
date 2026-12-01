@@ -40,8 +40,8 @@ class Serialization(ABC):
     """One payload serialization backend.
 
     ``name`` is the CLI value, ``format_id`` is the uint16 carried in the wire
-    envelope's ``payload_format`` field (``0`` opaque, ``1`` protobuf, ``2``
-    packed).  ``schema_files`` is the in-memory form of ``emit_schema`` so the
+    envelope's ``payload_format`` field (``0`` raw/opaque tag, ``1`` protobuf,
+    ``2`` packed).  ``schema_files`` is the in-memory form of ``emit_schema`` so the
     packager can add artifacts without touching the filesystem; a key may be an
     absolute path for a schema the backend keeps outside the emitted tree.
 
@@ -64,8 +64,8 @@ class Serialization(ABC):
     def generate_codec(self, model: ModelDefinition, out: str | Path) -> list[Path]:
         """Write the backend's codec sources and return their paths.
 
-        An opaque or not-yet-implemented native codec returns an empty list;
-        the model source tree then compiles without a payload translation unit.
+        A not-yet-implemented native codec returns an empty list; the model
+        source tree then compiles without a payload translation unit.
         The method receives the whole model, so a backend may emit arbitrary
         code from those inputs.
         """

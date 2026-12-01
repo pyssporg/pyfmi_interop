@@ -3,9 +3,9 @@
 The generated project is deliberately thin: it compiles the generated
 translation units, links the reusable static runtime, and exposes the runtime
 locations as cache variables.  The built-in protobuf backend contributes a
-payload translation unit and a compiled schema; packed and opaque trees compile
-the runtime and bindings alone.  An out-of-tree backend contributes the proto
-sources, import roots, include directories, and link libraries it declares.
+payload translation unit and a compiled schema; the packed backend contributes
+its own codec.  An out-of-tree backend contributes the proto sources, import
+roots, include directories, and link libraries it declares.
 """
 
 from __future__ import annotations

@@ -4,6 +4,7 @@
 #include "fmi2Functions.h"
 
 #include <array>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -14,12 +15,17 @@
 #include <string_view>
 #include <vector>
 
+#include <unistd.h>
+
 namespace {
 
 using pyfmi_interop::ChannelMode;
 using pyfmi_interop::DataType;
 using pyfmi_interop::Direction;
+using pyfmi_interop::FailureStrategy;
+using pyfmi_interop::FillStrategy;
 using pyfmi_interop::ModelRuntime;
+using pyfmi_interop::QueueStrategy;
 using pyfmi_interop::Sample;
 using pyfmi_interop::SignalDescriptor;
 using pyfmi_interop::TransportRole;
@@ -46,10 +52,41 @@ int fail(const char* message) {
 bool g_no_model = false;
 TransportRole g_role = TransportRole::None;
 ChannelMode g_mode = ChannelMode::FanOut;
+QueueStrategy g_queue_strategy = QueueStrategy::Latest;
+std::uint32_t g_queue_capacity = 0;
+FillStrategy g_fill_strategy = FillStrategy::LastValid;
+std::string g_model_name = "test";
 
 void set_no_model(bool enabled) { g_no_model = enabled; }
 
 void set_mode(ChannelMode mode) { g_mode = mode; }
+
+void set_queue(QueueStrategy strategy, std::uint32_t capacity) {
+    g_queue_strategy = strategy;
+    g_queue_capacity = capacity;
+}
+
+void set_fill(FillStrategy strategy) { g_fill_strategy = strategy; }
+
+void set_model_name(const char* name) { g_model_name = name != nullptr ? name : "test"; }
+
+std::uint8_t direction_number(Direction direction) {
+    return direction == Direction::Input ? 1u : 2u;
+}
+
+std::uint8_t type_number(DataType type) {
+    switch (type) {
+        case DataType::Real:
+            return 1u;
+        case DataType::Integer:
+            return 2u;
+        case DataType::Boolean:
+            return 3u;
+        case DataType::String:
+            return 4u;
+    }
+    return 0u;
+}
 
 void set_role(const char* role) {
     if (role == nullptr) {
@@ -72,14 +109,31 @@ class TestModel final : public ModelRuntime, public WireModelCodec {
 public:
     TestModel() {
         signals_ = {
-            {"speed", 1, DataType::Real, Direction::Output, 0.0, 0},
-            {"count", 2, DataType::Integer, Direction::Output, 0.0, 0},
-            {"enabled", 3, DataType::Boolean, Direction::Output, 0.0, 0},
-            {"mode", 4, DataType::String, Direction::Output, 0.0, 16},
-            {"command", 5, DataType::Real, Direction::Input, 0.0, 0},
-            {"setpoint", 6, DataType::Integer, Direction::Input, 0.0, 0},
-            {"gain", 7, DataType::Real, Direction::Parameter, 0.0, 0},
-            {"transport", 8, DataType::String, Direction::Parameter, 0.0, 16},
+            {"speed", 1, DataType::Real, Direction::Output, 0.0, 0, 1,
+             Value::make_real(1.5)},
+            {"count", 2, DataType::Integer, Direction::Output, 0.0, 0, 2,
+             Value::make_integer(7)},
+            {"enabled", 3, DataType::Boolean, Direction::Output, 0.0, 0, 3,
+             Value::make_boolean(true)},
+            {"mode", 4, DataType::String, Direction::Output, 0.0, 16, 4,
+             Value::make_string("auto")},
+            {"command", 5, DataType::Real, Direction::Input, 0.0, 0, 5,
+             Value::make_real(2.5)},
+            {"setpoint", 6, DataType::Integer, Direction::Input, 0.0, 0, 6,
+             Value::make_integer(3)},
+            {"gain", 7, DataType::Real, Direction::Parameter, 0.0, 0, 0, Value()},
+            {"transport", 8, DataType::String, Direction::Parameter, 0.0, 16, 0,
+             Value()},
+            {"flag", 9, DataType::Boolean, Direction::Input, 0.0, 0, 7,
+             Value::make_boolean(true)},
+            {"label", 10, DataType::String, Direction::Input, 0.0, 16, 8,
+             Value::make_string("seed")},
+            {"local_address", 11, DataType::String, Direction::Parameter, 0.0, 64, 0,
+             Value()},
+            {"peer_address", 12, DataType::String, Direction::Parameter, 0.0, 64, 0,
+             Value()},
+            {"failure_strategy", 13, DataType::String, Direction::Parameter, 0.0, 16, 0,
+             Value()},
         };
         reset();
     }
@@ -97,6 +151,11 @@ public:
         setpoint_ = 0;
         gain_ = 2.0;
         transport_.clear();
+        flag_ = false;
+        label_ = "seed";
+        local_.clear();
+        peer_.clear();
+        failure_.clear();
         steps_ = 0;
         last_time_ = 0.0;
     }
@@ -135,6 +194,21 @@ public:
             case 8:
                 out = Value::make_string(transport_.c_str());
                 return true;
+            case 9:
+                out = Value::make_boolean(flag_);
+                return true;
+            case 10:
+                out = Value::make_string(label_.c_str());
+                return true;
+            case 11:
+                out = Value::make_string(local_.c_str());
+                return true;
+            case 12:
+                out = Value::make_string(peer_.c_str());
+                return true;
+            case 13:
+                out = Value::make_string(failure_.c_str());
+                return true;
             default:
                 return false;
         }
@@ -166,12 +240,42 @@ public:
                 }
                 transport_ = value.string_value;
                 return true;
+            case 9:
+                if (value.type != DataType::Boolean) {
+                    return false;
+                }
+                flag_ = value.boolean_value;
+                return true;
+            case 10:
+                if (value.type != DataType::String) {
+                    return false;
+                }
+                label_ = value.string_value;
+                return true;
+            case 11:
+                if (value.type != DataType::String) {
+                    return false;
+                }
+                local_ = value.string_value;
+                return true;
+            case 12:
+                if (value.type != DataType::String) {
+                    return false;
+                }
+                peer_ = value.string_value;
+                return true;
+            case 13:
+                if (value.type != DataType::String) {
+                    return false;
+                }
+                failure_ = value.string_value;
+                return true;
             default:
                 return false;  // Outputs are not writable.
         }
     }
 
-    void publish(Sample& sample) const override {
+    bool publish(Sample& sample) const override {
         if (sample.values.size() > 1) {
             sample.values[1] = Value::make_real(speed_);
             sample.valid[1] = 1;
@@ -182,13 +286,46 @@ public:
             sample.valid[5] = 1;
         }
         sample.simulation_time = last_time_;
+        return true;
     }
 
-    void consume(const Sample& sample) override {
-        if (sample.values.size() > 5 && sample.is_valid(5) &&
-            sample.values[5].type == DataType::Real) {
-            command_ = sample.values[5].real_value;
+    bool consume(const Sample& sample) override {
+        for (const SignalDescriptor& signal : signals_) {
+            const std::uint32_t vr = signal.value_reference;
+            if (!sample.is_valid(vr) || vr >= sample.values.size()) {
+                continue;
+            }
+            const Value& value = sample.values[vr];
+            switch (vr) {
+                case 1:
+                    speed_ = value.real_value;
+                    break;
+                case 2:
+                    count_ = value.integer_value;
+                    break;
+                case 3:
+                    enabled_ = value.boolean_value;
+                    break;
+                case 4:
+                    mode_ = value.string_value;
+                    break;
+                case 5:
+                    command_ = value.real_value;
+                    break;
+                case 6:
+                    setpoint_ = value.integer_value;
+                    break;
+                case 9:
+                    flag_ = value.boolean_value;
+                    break;
+                case 10:
+                    label_ = value.string_value;
+                    break;
+                default:
+                    break;
+            }
         }
+        return true;
     }
 
     WireModelCodec* wire_codec() noexcept override { return this; }
@@ -197,18 +334,40 @@ public:
 
     ChannelMode channel_mode() const noexcept override { return g_mode; }
 
+    QueueStrategy queue_strategy() const noexcept override { return g_queue_strategy; }
+
+    std::uint32_t queue_capacity() const noexcept override {
+        return g_queue_capacity;
+    }
+
+    FillStrategy fill_strategy() const noexcept override {
+        return g_fill_strategy;
+    }
+
     const char* interop_parameter_string(const char* name,
                                          std::size_t* length) const override {
-        if (name != nullptr && std::strcmp(name, "transport") == 0) {
-            if (length != nullptr) {
-                *length = transport_.size();
+        const std::string* value = nullptr;
+        if (name != nullptr) {
+            if (std::strcmp(name, "transport") == 0) {
+                value = &transport_;
+            } else if (std::strcmp(name, "local_address") == 0) {
+                value = &local_;
+            } else if (std::strcmp(name, "peer_address") == 0) {
+                value = &peer_;
+            } else if (std::strcmp(name, "failure_strategy") == 0) {
+                value = &failure_;
             }
-            return transport_.c_str();
+        }
+        if (value == nullptr) {
+            if (length != nullptr) {
+                *length = 0;
+            }
+            return nullptr;
         }
         if (length != nullptr) {
-            *length = 0;
+            *length = value->size();
         }
-        return nullptr;
+        return value->c_str();
     }
 
     pyfmi_interop::wire::PayloadFormat payload_format() const override {
@@ -220,10 +379,13 @@ public:
         std::vector<pyfmi_interop::wire::ModelIdSignal> records;
         records.reserve(signals_.size());
         for (const SignalDescriptor& signal : signals_) {
-            records.push_back({signal.value_reference,
-                               static_cast<std::uint8_t>(signal.type)});
+            if (signal.direction == Direction::Parameter) {
+                continue;
+            }
+            records.push_back({signal.name, direction_number(signal.direction),
+                               signal.value_reference, type_number(signal.type)});
         }
-        out = pyfmi_interop::wire::model_id("test", records);
+        out = pyfmi_interop::wire::model_id(g_model_name, records);
         return true;
     }
 
@@ -257,9 +419,94 @@ private:
     std::int32_t setpoint_ = 0;
     double gain_ = 0.0;
     std::string transport_;
+    bool flag_ = false;
+    std::string label_;
+    std::string local_;
+    std::string peer_;
+    std::string failure_;
     std::uint64_t steps_ = 0;
     double last_time_ = 0.0;
 };
+
+struct Fixture {
+    TransportRole role = TransportRole::None;
+    ChannelMode mode = ChannelMode::FanOut;
+    const char* transport = nullptr;
+    const char* local = nullptr;
+    const char* peer = nullptr;
+    const char* failure = nullptr;
+    QueueStrategy queue = QueueStrategy::Latest;
+    std::uint32_t capacity = 0;
+    FillStrategy fill = FillStrategy::LastValid;
+    const char* name = "test";
+};
+
+std::string unique_abstract(const char* tag) {
+    static int counter = 0;
+    return "@pyfmi_interop_fmi2_" + std::to_string(::getpid()) + "_" + tag + "_" +
+           std::to_string(counter++);
+}
+
+bool set_string_parameter(fmi2Component component, fmi2ValueReference reference,
+                          const char* text) {
+    if (text == nullptr) {
+        return true;
+    }
+    const fmi2String value[] = {text};
+    return fmi2SetString(component, &reference, 1, value) == fmi2OK;
+}
+
+fmi2Component start_fixture(const Fixture& fixture,
+                            const fmi2CallbackFunctions& callbacks,
+                            const char* label) {
+    g_role = fixture.role;
+    g_mode = fixture.mode;
+    set_queue(fixture.queue, fixture.capacity);
+    set_fill(fixture.fill);
+    set_model_name(fixture.name);
+
+    fmi2Component component =
+        fmi2Instantiate(label, fmi2CoSimulation, "guid", "file:///tmp", &callbacks,
+                        fmi2False, fmi2False);
+    if (component == nullptr) {
+        return nullptr;
+    }
+    if (!set_string_parameter(component, 8, fixture.transport) ||
+        !set_string_parameter(component, 11, fixture.local) ||
+        !set_string_parameter(component, 12, fixture.peer) ||
+        !set_string_parameter(component, 13, fixture.failure) ||
+        fmi2SetupExperiment(component, fmi2False, 0.0, 0.0, fmi2False, 0.0) != fmi2OK ||
+        fmi2EnterInitializationMode(component) != fmi2OK ||
+        fmi2ExitInitializationMode(component) != fmi2OK) {
+        fmi2FreeInstance(component);
+        return nullptr;
+    }
+    return component;
+}
+
+double get_real(fmi2Component component, fmi2ValueReference reference) {
+    fmi2Real value = 0.0;
+    return fmi2GetReal(component, &reference, 1, &value) == fmi2OK ? value : 0.0;
+}
+
+std::int32_t get_integer(fmi2Component component, fmi2ValueReference reference) {
+    fmi2Integer value = 0;
+    return fmi2GetInteger(component, &reference, 1, &value) == fmi2OK ? value : 0;
+}
+
+bool get_boolean(fmi2Component component, fmi2ValueReference reference) {
+    fmi2Boolean value = fmi2False;
+    return fmi2GetBoolean(component, &reference, 1, &value) == fmi2OK &&
+           value == fmi2True;
+}
+
+std::string get_string(fmi2Component component, fmi2ValueReference reference) {
+    fmi2String value = nullptr;
+    if (fmi2GetString(component, &reference, 1, &value) != fmi2OK || value == nullptr) {
+        return std::string();
+    }
+    return std::string(value);
+}
 
 }  // namespace
 
@@ -578,6 +825,324 @@ int main() {
     }
     fmi2FreeInstance(component);
     set_role(nullptr);
+
+    set_role(nullptr);
+
+    // failure_strategy: an unknown value fails initialization; empty defaults.
+    {
+        set_role("sender");
+        set_mode(ChannelMode::FanOut);
+        set_queue(QueueStrategy::Latest, 0);
+        set_fill(FillStrategy::LastValid);
+        set_model_name("test");
+        g_last_log.clear();
+        fmi2Component bad = fmi2Instantiate("bad-strategy", fmi2CoSimulation, "guid",
+                                            "file:///tmp", &callbacks, fmi2False,
+                                            fmi2False);
+        if (bad == nullptr ||
+            !set_string_parameter(bad, 8, "loopback") ||
+            !set_string_parameter(bad, 13, "sideways") ||
+            fmi2SetupExperiment(bad, fmi2False, 0.0, 0.0, fmi2False, 0.0) != fmi2OK ||
+            fmi2EnterInitializationMode(bad) != fmi2OK ||
+            fmi2ExitInitializationMode(bad) != fmi2Error ||
+            g_last_log.find("failure_strategy") == std::string::npos) {
+            return fail("invalid failure_strategy must fail initialization");
+        }
+        fmi2FreeInstance(bad);
+    }
+
+    // single is one-to-one and valid on any transport; loopback ignores endpoints.
+    {
+        Fixture fixture;
+        fixture.role = TransportRole::Sender;
+        fixture.mode = ChannelMode::Single;
+        fixture.transport = "loopback";
+        fmi2Component single =
+            start_fixture(fixture, callbacks, "single-loopback");
+        if (single == nullptr ||
+            fmi2DoStep(single, 0.0, 0.1, fmi2True) != fmi2OK) {
+            return fail("single mode must initialize and step on loopback");
+        }
+        fmi2FreeInstance(single);
+    }
+
+    // Sender fill, per type: null, start, last-valid and error.
+    {
+        Fixture fixture;
+        fixture.role = TransportRole::Sender;
+        fixture.transport = "loopback";
+        fixture.fill = FillStrategy::Null;
+        fmi2Component component_ =
+            start_fixture(fixture, callbacks, "sender-null");
+        if (component_ == nullptr ||
+            fmi2DoStep(component_, 0.0, 0.1, fmi2True) != fmi2OK ||
+            !std::isnan(get_real(component_, 5)) ||
+            get_integer(component_, 6) != 0 ||
+            get_boolean(component_, 9) ||
+            !get_string(component_, 10).empty()) {
+            return fail("sender null fill per type");
+        }
+        fmi2FreeInstance(component_);
+
+        fixture.fill = FillStrategy::Start;
+        component_ = start_fixture(fixture, callbacks, "sender-start");
+        if (component_ == nullptr ||
+            fmi2DoStep(component_, 0.0, 0.1, fmi2True) != fmi2OK ||
+            get_real(component_, 5) != 2.5 || get_integer(component_, 6) != 3 ||
+            !get_boolean(component_, 9) ||
+            get_string(component_, 10) != "seed") {
+            return fail("sender start fill per type");
+        }
+        fmi2FreeInstance(component_);
+
+        fixture.fill = FillStrategy::LastValid;
+        component_ = start_fixture(fixture, callbacks, "sender-hold");
+        const fmi2ValueReference command_vr[] = {5};
+        const fmi2ValueReference setpoint_vr[] = {6};
+        const fmi2ValueReference flag_vr[] = {9};
+        const fmi2ValueReference label_vr[] = {10};
+        const fmi2Real held_real[] = {7.0};
+        const fmi2Integer held_integer[] = {8};
+        const fmi2Boolean held_boolean[] = {fmi2True};
+        const fmi2String held_string[] = {"held"};
+        if (component_ == nullptr ||
+            fmi2SetReal(component_, command_vr, 1, held_real) != fmi2OK ||
+            fmi2SetInteger(component_, setpoint_vr, 1, held_integer) != fmi2OK ||
+            fmi2SetBoolean(component_, flag_vr, 1, held_boolean) != fmi2OK ||
+            fmi2SetString(component_, label_vr, 1, held_string) != fmi2OK ||
+            fmi2DoStep(component_, 0.0, 0.1, fmi2True) != fmi2OK ||
+            fmi2DoStep(component_, 0.1, 0.1, fmi2True) != fmi2OK ||
+            get_real(component_, 5) != 7.0 || get_integer(component_, 6) != 8 ||
+            !get_boolean(component_, 9) ||
+            get_string(component_, 10) != "held") {
+            return fail("sender last-valid must hold untouched inputs");
+        }
+        fmi2FreeInstance(component_);
+
+        fixture.fill = FillStrategy::Error;
+        g_last_log.clear();
+        component_ = start_fixture(fixture, callbacks, "sender-error");
+        if (component_ == nullptr ||
+            fmi2DoStep(component_, 0.0, 0.1, fmi2True) != fmi2Error ||
+            g_last_log.find("fill strategy 'error'") == std::string::npos) {
+            return fail("sender fill error must fail the step");
+        }
+        fmi2FreeInstance(component_);
+    }
+
+    // Receiver fill when no frame arrives: null and start per type.
+    {
+        Fixture fixture;
+        fixture.role = TransportRole::Receiver;
+        fixture.transport = "loopback";
+        fixture.fill = FillStrategy::Null;
+        fmi2Component component_ =
+            start_fixture(fixture, callbacks, "receiver-null");
+        if (component_ == nullptr ||
+            fmi2DoStep(component_, 0.0, 0.1, fmi2True) != fmi2OK ||
+            !std::isnan(get_real(component_, 1)) ||
+            get_integer(component_, 2) != 0 || get_boolean(component_, 3) ||
+            !get_string(component_, 4).empty()) {
+            return fail("receiver null fill per type");
+        }
+        fmi2FreeInstance(component_);
+
+        fixture.fill = FillStrategy::Start;
+        component_ = start_fixture(fixture, callbacks, "receiver-start");
+        if (component_ == nullptr ||
+            fmi2DoStep(component_, 0.0, 0.1, fmi2True) != fmi2OK ||
+            get_real(component_, 1) != 1.5 || get_integer(component_, 2) != 7 ||
+            !get_boolean(component_, 3) ||
+            get_string(component_, 4) != "auto") {
+            return fail("receiver start fill per type");
+        }
+        fmi2FreeInstance(component_);
+    }
+
+    set_fill(FillStrategy::LastValid);
+    set_queue(QueueStrategy::Latest, 0);
+
+    auto start_pair = [&](QueueStrategy strategy, std::uint32_t capacity,
+                          FillStrategy fill, const char* receiver_failure,
+                          const char* receiver_name, const char* sender_name,
+                          const char* tag, fmi2Component& receiver,
+                          fmi2Component& sender) -> bool {
+        const std::string rx_name = unique_abstract((std::string(tag) + "_rx").c_str());
+        const std::string tx_name = unique_abstract((std::string(tag) + "_tx").c_str());
+        Fixture rx_fixture;
+        rx_fixture.role = TransportRole::Receiver;
+        rx_fixture.transport = "unix";
+        rx_fixture.local = rx_name.c_str();
+        rx_fixture.queue = strategy;
+        rx_fixture.capacity = capacity;
+        rx_fixture.fill = fill;
+        rx_fixture.failure = receiver_failure;
+        rx_fixture.name = receiver_name;
+        receiver = start_fixture(rx_fixture, callbacks, "rx");
+        Fixture tx_fixture;
+        tx_fixture.role = TransportRole::Sender;
+        tx_fixture.transport = "unix";
+        tx_fixture.local = tx_name.c_str();
+        tx_fixture.peer = rx_name.c_str();
+        tx_fixture.name = sender_name;
+        sender = start_fixture(tx_fixture, callbacks, "tx");
+        return receiver != nullptr && sender != nullptr;
+    };
+
+    auto send_value = [&](fmi2Component sender, double value) -> bool {
+        const fmi2ValueReference command_vr[] = {5};
+        const fmi2Real command_value[] = {value};
+        return fmi2SetReal(sender, command_vr, 1, command_value) == fmi2OK &&
+               fmi2DoStep(sender, 0.0, 0.1, fmi2True) == fmi2OK;
+    };
+
+    // Latest drains all available frames and applies the newest one.
+    {
+        fmi2Component receiver = nullptr;
+        fmi2Component sender = nullptr;
+        if (!start_pair(QueueStrategy::Latest, 0, FillStrategy::LastValid, nullptr,
+                        "test", "test", "latest", receiver, sender) ||
+            !send_value(sender, 9.0) || !send_value(sender, 19.0) ||
+            !send_value(sender, 29.0) ||
+            fmi2DoStep(receiver, 0.0, 0.1, fmi2True) != fmi2OK ||
+            get_real(receiver, 5) != 30.0) {
+            return fail("latest must apply the newest drained frame");
+        }
+        fmi2Integer addon = 0;
+        const fmi2ValueReference addon_vr[] = {0x40000000u};
+        if (fmi2GetInteger(receiver, addon_vr, 1, &addon) == fmi2OK) {
+            return fail("queue_depth must not exist for latest");
+        }
+        fmi2FreeInstance(sender);
+        fmi2FreeInstance(receiver);
+    }
+
+    // FIFO drop-oldest applies the oldest surviving frame; the addon reports
+    // the pending depth after the step.
+    {
+        fmi2Component receiver = nullptr;
+        fmi2Component sender = nullptr;
+        if (!start_pair(QueueStrategy::FifoDropOldest, 2, FillStrategy::LastValid,
+                        nullptr, "test", "test", "oldest", receiver, sender) ||
+            !send_value(sender, 9.0) || !send_value(sender, 19.0) ||
+            !send_value(sender, 29.0) ||
+            fmi2DoStep(receiver, 0.0, 0.1, fmi2True) != fmi2OK ||
+            get_real(receiver, 5) != 20.0) {
+            return fail("fifo-drop-oldest must drop the oldest and apply one");
+        }
+        fmi2Integer depth = -1;
+        const fmi2ValueReference addon_vr[] = {0x40000000u};
+        if (fmi2GetInteger(receiver, addon_vr, 1, &depth) != fmi2OK || depth != 1) {
+            return fail("queue_depth addon after fifo-drop-oldest");
+        }
+        fmi2FreeInstance(sender);
+        fmi2FreeInstance(receiver);
+    }
+
+    // FIFO drop-newest discards the incoming frame when full.
+    {
+        fmi2Component receiver = nullptr;
+        fmi2Component sender = nullptr;
+        if (!start_pair(QueueStrategy::FifoDropNewest, 2, FillStrategy::LastValid,
+                        nullptr, "test", "test", "newest", receiver, sender) ||
+            !send_value(sender, 9.0) || !send_value(sender, 19.0) ||
+            !send_value(sender, 29.0) ||
+            fmi2DoStep(receiver, 0.0, 0.1, fmi2True) != fmi2OK ||
+            get_real(receiver, 5) != 10.0) {
+            return fail("fifo-drop-newest must drop the incoming frame");
+        }
+        fmi2Integer depth = -1;
+        const fmi2ValueReference addon_vr[] = {0x40000000u};
+        if (fmi2GetInteger(receiver, addon_vr, 1, &depth) != fmi2OK || depth != 1) {
+            return fail("queue_depth addon after fifo-drop-newest");
+        }
+        fmi2FreeInstance(sender);
+        fmi2FreeInstance(receiver);
+    }
+
+    // FIFO error is fatal: a full queue fails the step.
+    {
+        fmi2Component receiver = nullptr;
+        fmi2Component sender = nullptr;
+        g_last_log.clear();
+        if (!start_pair(QueueStrategy::FifoError, 2, FillStrategy::LastValid,
+                        nullptr, "test", "test", "fifoerror", receiver, sender) ||
+            !send_value(sender, 9.0) || !send_value(sender, 19.0) ||
+            !send_value(sender, 29.0) ||
+            fmi2DoStep(receiver, 0.0, 0.1, fmi2True) != fmi2Error ||
+            g_last_log.find("fifo-error") == std::string::npos) {
+            return fail("fifo-error must fail a full queue");
+        }
+        fmi2FreeInstance(sender);
+        fmi2FreeInstance(receiver);
+    }
+
+    // Best-effort frame rejection holds previous values and suppresses fill.
+    {
+        fmi2Component receiver = nullptr;
+        fmi2Component sender = nullptr;
+        if (!start_pair(QueueStrategy::Latest, 0, FillStrategy::Null, nullptr,
+                        "test", "other", "reject-best", receiver, sender) ||
+            !send_value(sender, 9.0) ||
+            fmi2DoStep(receiver, 0.0, 0.1, fmi2True) != fmi2OK ||
+            get_real(receiver, 1) != 1.5 || get_integer(receiver, 2) != 8) {
+            return fail("best-effort rejection must hold and skip fill");
+        }
+        fmi2FreeInstance(sender);
+        fmi2FreeInstance(receiver);
+    }
+
+    // Strict frame rejection fails the step.
+    {
+        fmi2Component receiver = nullptr;
+        fmi2Component sender = nullptr;
+        g_last_log.clear();
+        if (!start_pair(QueueStrategy::Latest, 0, FillStrategy::LastValid,
+                        "strict", "test", "other", "reject-strict", receiver,
+                        sender) ||
+            !send_value(sender, 9.0) ||
+            fmi2DoStep(receiver, 0.0, 0.1, fmi2True) != fmi2Error ||
+            g_last_log.find("rejected") == std::string::npos) {
+            return fail("strict rejection must fail the step");
+        }
+        fmi2FreeInstance(sender);
+        fmi2FreeInstance(receiver);
+    }
+
+    // Send false is peer-unavailable: best-effort skips, strict fails.
+    {
+        Fixture fixture;
+        fixture.role = TransportRole::Sender;
+        fixture.transport = "unix";
+        const std::string name = unique_abstract("lonely");
+        fixture.local = name.c_str();
+        fmi2Component best =
+            start_fixture(fixture, callbacks, "peer-best");
+        if (best == nullptr ||
+            fmi2DoStep(best, 0.0, 0.1, fmi2True) != fmi2OK) {
+            return fail("best-effort peer-unavailable must complete the step");
+        }
+        fmi2FreeInstance(best);
+
+        fixture.failure = "strict";
+        const std::string strict_name = unique_abstract("lonely-strict");
+        fixture.local = strict_name.c_str();
+        g_last_log.clear();
+        fmi2Component strict =
+            start_fixture(fixture, callbacks, "peer-strict");
+        if (strict == nullptr ||
+            fmi2DoStep(strict, 0.0, 0.1, fmi2True) != fmi2Error ||
+            g_last_log.find("peer unavailable") == std::string::npos) {
+            return fail("strict peer-unavailable must fail the step");
+        }
+        fmi2FreeInstance(strict);
+    }
+
+    set_role(nullptr);
+    set_mode(ChannelMode::FanOut);
+    set_queue(QueueStrategy::Latest, 0);
+    set_fill(FillStrategy::LastValid);
+    set_model_name("test");
 
     fmi2FreeInstance(nullptr);
 

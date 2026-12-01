@@ -14,30 +14,30 @@ pytestmark = pytest.mark.unit
 _PREFIX = struct.Struct("<4sHH8sIQQIIHHI")
 
 #: model name "demo", signals alpha(1, real/out), beta(2, integer/in).
-MODEL_ID_HEX = "d6b64a33d05b491b"
+MODEL_ID_HEX = "65f40c247ce0886b"
 
 # Empty payload, opaque format (0), instance 7, sequence 42,
 # timestamp 1_700_000_000_000_000_000 ns.
 EMPTY_FRAME_HEX = (
-    "50464d4902003800d6b64a33d05b491b"
+    "50464d490200380065f40c247ce0886b"
     "070000002a0000000000000000002a36fe9c9717"
     "00000000000000000000000000000000"
-    "ce540190"
+    "c4a84996"
 )
 # Same header, payload b"hello".
 HELLO_FRAME_HEX = (
-    "50464d4902003800d6b64a33d05b491b"
+    "50464d490200380065f40c247ce0886b"
     "070000002a0000000000000000002a36fe9c9717"
     "0500000086a610360000000000000000"
-    "630bef06"
+    "69f7a700"
     "68656c6c6f"
 )
 # Same header, payload bytes(range(256)): the uint8 length boundary.
 BOUNDARY_FRAME_HEX = (
-    "50464d4902003800d6b64a33d05b491b"
+    "50464d490200380065f40c247ce0886b"
     "070000002a0000000000000000002a36fe9c9717"
     "00010000738c05290000000000000000"
-    "c684aecf"
+    "cc78e6c9"
 ) + bytes(range(256)).hex()
 
 

@@ -20,12 +20,17 @@ __all__ = [
     "field_identifiers",
     "float_literal",
     "identifier",
+    "initial_value_expression",
     "message_identifier",
     "member_name",
+    "model_id_records",
+    "model_id_signals",
     "ordered_signals",
+    "packed_signals",
     "string_literal",
     "value_expression",
     "wire_direction",
+    "wire_field",
     "wire_signals",
 ]
 
@@ -81,9 +86,9 @@ def field_identifiers(model: ModelDefinition) -> dict[str, str]:
 
 
 def member_name(signal: Signal) -> str:
-    """C++ member name for one signal (deterministic, VR-qualified)."""
+    """C++ member name for one signal (deterministic, FMI-VR-qualified)."""
 
-    return f"m_vr{signal.value_reference}_{identifier(signal.name)}"
+    return f"m_vr{signal.fmi_value_reference}_{identifier(signal.name)}"
 
 
 def wire_direction(signal: Signal) -> str:
@@ -102,20 +107,23 @@ def wire_direction(signal: Signal) -> str:
 
 
 def ordered_signals(model: ModelDefinition) -> tuple[Signal, ...]:
-    """All signals in value-reference order (parameters included)."""
+    """All signals in FMI value-reference order (parameters included)."""
 
     return tuple(
-        sorted(model.signals, key=lambda item: item.value_reference)
+        sorted(
+            model.signals,
+            key=lambda item: (item.fmi_value_reference, item.name),
+        )
     )
 
 
 def wire_signals(model: ModelDefinition) -> tuple[Signal, ...]:
-    """Signals that travel on the wire, in value-reference order.
+    """Signals that travel on the wire, in wire-field order.
 
     Parameters are deployment configuration: they are FMI variables but never
     payload fields, so the descriptor, both codecs, and the model id exclude
-    them.  Value references are not reassigned; each remaining field keeps the
-    value reference it was authored with.
+    them.  Wire fields are the ``value_reference`` attribute; the separate FMI
+    value reference is used for the FMI interface and the v3 model id.
     """
 
     return tuple(
@@ -128,6 +136,46 @@ def wire_signals(model: ModelDefinition) -> tuple[Signal, ...]:
             key=lambda item: item.value_reference,
         )
     )
+
+
+def packed_signals(model: ModelDefinition) -> tuple[Signal, ...]:
+    """Wire signals in FMI value-reference order for the packed payload."""
+
+    return tuple(
+        sorted(
+            wire_signals(model),
+            key=lambda item: (item.fmi_value_reference, item.name),
+        )
+    )
+
+
+def model_id_signals(model: ModelDefinition) -> tuple[Signal, ...]:
+    """Wire signals in the order the v3 model id digests them."""
+
+    return tuple(
+        sorted(
+            wire_signals(model),
+            key=lambda item: (item.fmi_value_reference, item.name),
+        )
+    )
+
+
+def model_id_records(model: ModelDefinition) -> str:
+    """C++ ``ModelIdSignal`` initializers for ``model`` in digest order."""
+
+    return ", ".join(
+        f"{{{string_literal(signal.name)}, {signal.direction.number}u, "
+        f"{signal.fmi_value_reference}u, {signal.data_type.number}u}}"
+        for signal in model_id_signals(model)
+    )
+
+
+def wire_field(signal: Signal) -> int:
+    """The wire field of ``signal``; parameters carry no wire field."""
+
+    if signal.direction is Direction.PARAMETER:
+        return 0
+    return signal.value_reference
 
 
 def float_literal(value: float) -> str:
@@ -187,3 +235,27 @@ def value_expression(signal: Signal) -> str:
     if signal.data_type is DataType.BOOLEAN:
         return f"pyfmi_interop::Value::make_boolean({member})"
     return f"pyfmi_interop::Value::make_string({member}.data())"
+
+
+def initial_value_expression(signal: Signal) -> str:
+    """C++ expression for the authored start value as a runtime ``Value``."""
+
+    initial = signal.initial
+    if signal.data_type is DataType.REAL:
+        number = 0.0 if initial is None else float(initial)
+        return (
+            "pyfmi_interop::Value::make_real("
+            f"{float_literal(number)})"
+        )
+    if signal.data_type is DataType.INTEGER:
+        number = 0 if initial is None else int(initial)
+        return f"pyfmi_interop::Value::make_integer({number})"
+    if signal.data_type is DataType.BOOLEAN:
+        return (
+            "pyfmi_interop::Value::make_boolean("
+            f"{'true' if bool_initial(initial) else 'false'})"
+        )
+    return (
+        "pyfmi_interop::Value::make_string("
+        f"{string_literal('' if initial is None else str(initial))})"
+    )

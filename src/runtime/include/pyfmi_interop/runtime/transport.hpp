@@ -7,12 +7,15 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Byte-frame transport seam.  A transport carries whole wire frames
 // (docs/wire.md) without interpreting the payload.  Every call is
 // non-blocking: send() returns false when the backend would block, and
-// receive() returns the newest queued frame or an empty optional.
+// receive() returns the oldest queued frame or an empty optional.  The
+// transport never drops a queued frame; the runtime's delivery strategy
+// decides whether to keep, drain, or discard.
 namespace pyfmi_interop {
 
 // Non-owning byte view.  The target ABI is `ByteSpan`, but
@@ -77,9 +80,18 @@ public:
     // (would block, or no peer yet); the caller may skip the frame.
     virtual bool send(ByteSpan frame) = 0;
 
-    // Non-blocking.  Returns the newest queued frame, discarding older ones
-    // and counting them as dropped_stale.
+    // Non-blocking.  Returns the oldest queued frame and leaves younger frames
+    // queued.  An empty optional means no frame is currently available.
     virtual std::optional<std::vector<std::byte>> receive() = 0;
+
+    // Non-blocking drain in arrival order.  Backends override this to move
+    // their internal queue without copying through receive(); the default is
+    // correct for a backend that only ever holds one frame.
+    virtual void receive_available(std::vector<std::vector<std::byte>>& out) {
+        while (auto frame = receive()) {
+            out.push_back(std::move(*frame));
+        }
+    }
 
     virtual TransportStats stats() const { return stats_; }
 

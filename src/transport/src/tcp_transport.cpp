@@ -86,7 +86,7 @@ struct TcpTransport::Impl {
     std::uint16_t bound_port = 0;
     std::vector<std::byte> receive_buffer;
     std::vector<std::byte> rx_buffer;
-    std::optional<std::vector<std::byte>> newest;
+    std::deque<std::vector<std::byte>> inbox;
     std::deque<std::vector<std::byte>> send_queue;
     std::size_t send_offset = 0;
     std::size_t queued_bytes = 0;
@@ -159,7 +159,7 @@ void TcpTransport::finalize() {
     impl_->connecting = false;
     impl_->receive_buffer.clear();
     impl_->rx_buffer.clear();
-    impl_->newest.reset();
+    impl_->inbox.clear();
     impl_->send_queue.clear();
     impl_->send_offset = 0;
     impl_->queued_bytes = 0;
@@ -323,11 +323,41 @@ void extract_frames(TcpTransport::Impl& impl, TransportStats& stats) {
         impl.rx_buffer.erase(
             impl.rx_buffer.begin(),
             impl.rx_buffer.begin() + static_cast<std::ptrdiff_t>(total));
-        if (impl.newest) {
-            ++stats.dropped_stale;
-        }
-        impl.newest = std::move(frame);
+        impl.inbox.push_back(std::move(frame));
     }
+}
+
+// Move every complete frame the peer has sent into the inbox, in arrival
+// order.  Returns false when no connection is established yet.
+bool drain_tcp(TcpTransport::Impl& impl, TransportStats& stats) {
+    if (!ensure_connected(impl)) {
+        return false;
+    }
+    flush_send_queue(impl, stats);
+
+    for (;;) {
+        const ssize_t count = ::recv(impl.peer, impl.receive_buffer.data(),
+                                     impl.receive_buffer.size(), 0);
+        if (count < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            disconnect_peer(impl);
+            break;
+        }
+        if (count == 0) {
+            disconnect_peer(impl);
+            break;
+        }
+        impl.rx_buffer.insert(
+            impl.rx_buffer.end(), impl.receive_buffer.begin(),
+            impl.receive_buffer.begin() + static_cast<std::ptrdiff_t>(count));
+        extract_frames(impl, stats);
+        if (impl.peer == detail::kInvalidSocket) {
+            break;
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -353,41 +383,26 @@ std::optional<std::vector<std::byte>> TcpTransport::receive() {
     if (impl_->listener == detail::kInvalidSocket && impl_->peer == detail::kInvalidSocket) {
         throw TransportError("tcp transport: receive before initialize()");
     }
-    if (!ensure_connected(*impl_)) {
+    (void)drain_tcp(*impl_, stats_);
+    if (impl_->inbox.empty()) {
         return std::nullopt;
     }
-    flush_send_queue(*impl_, stats_);
-
-    for (;;) {
-        const ssize_t count = ::recv(impl_->peer, impl_->receive_buffer.data(),
-                                     impl_->receive_buffer.size(), 0);
-        if (count < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                break;
-            }
-            disconnect_peer(*impl_);
-            break;
-        }
-        if (count == 0) {
-            disconnect_peer(*impl_);
-            break;
-        }
-        impl_->rx_buffer.insert(
-            impl_->rx_buffer.end(), impl_->receive_buffer.begin(),
-            impl_->receive_buffer.begin() + static_cast<std::ptrdiff_t>(count));
-        extract_frames(*impl_, stats_);
-        if (impl_->peer == detail::kInvalidSocket) {
-            break;
-        }
-    }
-
-    if (!impl_->newest) {
-        return std::nullopt;
-    }
-    std::vector<std::byte> frame = std::move(*impl_->newest);
-    impl_->newest.reset();
+    std::vector<std::byte> frame = std::move(impl_->inbox.front());
+    impl_->inbox.pop_front();
     ++stats_.frames_received;
     return frame;
+}
+
+void TcpTransport::receive_available(std::vector<std::vector<std::byte>>& out) {
+    if (impl_->listener == detail::kInvalidSocket && impl_->peer == detail::kInvalidSocket) {
+        throw TransportError("tcp transport: receive before initialize()");
+    }
+    (void)drain_tcp(*impl_, stats_);
+    for (auto& frame : impl_->inbox) {
+        out.push_back(std::move(frame));
+    }
+    stats_.frames_received += impl_->inbox.size();
+    impl_->inbox.clear();
 }
 
 namespace {
