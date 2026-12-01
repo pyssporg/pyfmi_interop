@@ -17,8 +17,22 @@ The integrator wiring an FMU to a peer uses this node to know which transport na
 
 Transport is byte movement: it carries whole frames and does not interpret the interface.
 
-The runtime parameter `transport` selects `loopback`, `udp`, `tcp`, `unix`, or `zmq`. `bind_address` and `peer_address` supply endpoints; loopback takes neither. All three are String `parameter` signals declared by the interface; the generator does not inject them. They are writable in the instantiated state and Initialization Mode, then locked after `fmi2ExitInitializationMode`. The transport name is runtime data, while role and mode are build metadata (`CP-009`).
+The runtime parameters are Strings declared by the interface; the generator does not inject them.
 
-The byte carriers use a `scheme://bind` address with an optional peer; ZeroMQ also carries the role, mode, and topic selected at build (`CP-009`).
+| Parameter | Selects | Values / meaning |
+|---|---|---|
+| `transport` | byte carrier | `loopback`, `udp`, `tcp`, `unix`, `zmq` |
+| `bind_address` | local endpoint | scheme-specific address |
+| `peer_address` | remote endpoint | scheme-specific address; optional where the transport can learn it |
+
+They are writable in the instantiated state and Initialization Mode, then locked after `fmi2ExitInitializationMode`. The transport name is runtime data, while role and mode are build metadata (`CP-009`).
+
+| Carrier | Frames | Endpoint |
+|---|---|---|
+| `loopback` | single-process | no bind or peer |
+| `udp` | datagrams | bind, optional peer |
+| `tcp` | stream | bind, optional peer |
+| `unix` | local datagrams | bind, optional peer |
+| `zmq` | topic-prefixed multipart | bind and peer; required for `fan-in` |
 
 A missing or empty `transport` for a non-`none` role, an unknown name, or a transport that cannot carry the mode fails `fmi2ExitInitializationMode`; there is no loopback or environment fallback. Endpoints stay out of SSD/SSP, and the SSV supplies runtime values.

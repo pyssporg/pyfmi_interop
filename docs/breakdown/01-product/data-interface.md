@@ -19,6 +19,12 @@ Data is the interface's value set, its wire field numbers, and the payload forma
 
 The variable set is INPUT/OUTPUT signals only, numbered `1..n` in canonical name order; parameters stay off the wire, and FMI value references remain a separate namespace (`INFO-003`).
 
-`BuildConfig.serialization` selects `protobuf` (format id 1, schema-driven proto3 with a shipped `.proto`), `packed` (format id 2, deterministic tagless layout), or `opaque` (format id 0, caller bytes passed through). An unknown name fails; there is no fallback.
+`BuildConfig.serialization` selects one backend:
 
-The selected format id travels in the frame, and a peer must decode with the same schema or layout. Changing the format is a rebuild, not a runtime choice.
+| Backend | Format id | Payload | Peer must decode with |
+|---|---|---|---|
+| `protobuf` | 1 | schema-driven proto3 with a shipped `.proto` | the shipped schema |
+| `packed` | 2 | deterministic tagless layout | the packed layout |
+| `opaque` | 0 | caller bytes passed through | the caller's own agreement |
+
+An unknown name fails; there is no fallback. The selected format id travels in the frame, so a peer must use the same schema or layout. Changing the format is a rebuild, not a runtime choice.

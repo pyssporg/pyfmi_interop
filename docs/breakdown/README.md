@@ -8,10 +8,10 @@ Start at [`INDEX.md`](INDEX.md); children run intent, product, architecture, imp
 
 | Task | Start at |
 |---|---|
-| Build or package an FMU | [`CP-005`](01-product/use-case-generate-a-sender-or-receiver-fmu.md), [`CP-004`](01-product/public-interface.md), [`INFO-008`](05-operation/local-setup.md), [`INFO-009`](05-operation/release.md) |
-| Inspect, run, or redeploy an FMU | [`CP-001`](01-product/artifact-contract.md), [`CP-003`](01-product/byte-transport-contract.md), [`CP-006`](01-product/use-case-run-a-generated-fmu-against-a-peer.md) |
-| Select data, channel, or transport | [`CP-008`](01-product/data-interface.md), [`CP-009`](01-product/channel-interface.md), [`CP-010`](01-product/transport-interface.md) |
-| Compose generated FMUs in an SSP/SSV | [`CP-007`](01-product/use-case-compose-generated-fmus-in-an-ssp-ssv.md), [`CP-010`](01-product/transport-interface.md) |
+| Build or package an FMU | [`CP-005`](01-product/use-cases/use-case-generate-a-sender-or-receiver-fmu.md), [`CP-004`](01-product/public-interface.md), [`INFO-008`](05-operation/local-setup.md), [`INFO-009`](05-operation/release.md) |
+| Inspect, run, or redeploy an FMU | [`CP-001`](01-product/use-cases/artifact-contract.md), [`CP-003`](01-product/use-cases/byte-transport-contract.md), [`CP-006`](01-product/use-cases/use-case-run-a-generated-fmu-against-a-peer.md) |
+| Select data, channel, transport, delivery, or fill | [`CP-008`](01-product/data-interface.md), [`CP-009`](01-product/channel-interface.md), [`CP-010`](01-product/transport-interface.md), [`CP-011`](01-product/delivery-interface.md), [`CP-012`](01-product/fill-strategy.md) |
+| Compose generated FMUs in an SSP/SSV | [`CP-007`](01-product/use-cases/use-case-compose-generated-fmus-in-an-ssp-ssv.md), [`CP-010`](01-product/transport-interface.md) |
 | Add a signal, wire field, or backend | [`INFO-003`](02-architecture/ir.md), [`CP-008`](01-product/data-interface.md), [`INFO-006`](03-implementation/transport.md), [`INFO-014`](03-implementation/zeromq-backend.md) |
 | Change generated C++/CMake or timing | [`INFO-004`](02-architecture/codegen.md), [`INFO-005`](03-implementation/scheduler.md), [`TEST-001`](04-verification/test-strategy.md) |
 | Run the test ladder | [`TEST-001`](04-verification/test-strategy.md) |

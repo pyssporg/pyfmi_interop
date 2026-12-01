@@ -15,6 +15,6 @@ summary: Current-state record of the build path: IR JSON or ModelSpec in; a send
 - [Implementation](03-implementation/INDEX.md) — The scheduler, transport runtime, FMI facade, and packaging that execute and bundle a generated model.
 - [Intent](00-intent/INDEX.md) — Why pyfmi_interop exists, what it commits to, and what it refuses to become.
 - [Operation](05-operation/INDEX.md) — Build the native runtime, install the package, and release the platform wheel.
-- [Product](01-product/INDEX.md) — The public build/runtime interface, the data/channel/transport selection, and the use cases a generated model serves.
+- [Product](01-product/INDEX.md) — The public build/runtime interface, the data/channel/transport/delivery selection, and the use cases a generated model serves.
 - [Verification](04-verification/INDEX.md) — The test ladder and the default gate that prove generated sources, the native build, and the packaged FMU.
 <!-- pb:index:end -->
