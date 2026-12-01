@@ -220,12 +220,12 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
 
     assert transport["configuration"] == "parameter"
     assert transport["required"] == ["transport"]
-    assert transport["optional"] == ["bind_address", "peer_address"]
+    assert transport["optional"] == ["local_address", "peer_address"]
     assert transport["schemes"] == ["loopback", "udp", "tcp", "unix", "zmq"]
     assert "zmq" in transport["schemes"]
     assert transport["parameter_keys"] == [
         "transport",
-        "bind_address",
+        "local_address",
         "peer_address",
         "queue_depth",
         "deadline_s",

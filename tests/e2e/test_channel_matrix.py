@@ -168,7 +168,7 @@ def _spec() -> ModelSpec:
             Signal("command", 1, DataType.REAL, Direction.INPUT),
             Signal("status", 2, DataType.REAL, Direction.OUTPUT, initial=0.0),
             Signal("transport", 3, DataType.STRING, Direction.PARAMETER, capacity=64),
-            Signal("bind_address", 4, DataType.STRING, Direction.PARAMETER, capacity=64),
+            Signal("local_address", 4, DataType.STRING, Direction.PARAMETER, capacity=64),
             Signal("peer_address", 5, DataType.STRING, Direction.PARAMETER, capacity=64),
         ),
     )
@@ -216,7 +216,7 @@ def _parameters(mode: str, role: str, port: int) -> dict[str, str]:
     )
     return {
         "transport": "zmq",
-        "bind_address": endpoint if binds else "",
+        "local_address": endpoint if binds else "",
         "peer_address": "" if binds else endpoint,
     }
 
@@ -238,12 +238,12 @@ def _command(
         str(metadata["guid"]),
         str(sources) + os.sep,
         str(value_reference["transport"]),
-        str(value_reference["bind_address"]),
+        str(value_reference["local_address"]),
         str(value_reference["peer_address"]),
         str(value_reference["command"]),
         str(value_reference["status"]),
         parameters["transport"],
-        parameters["bind_address"],
+        parameters["local_address"],
         parameters["peer_address"],
         repr(_TRANSFER),
         "1" if receive else "0",

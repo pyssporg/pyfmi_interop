@@ -129,12 +129,15 @@ publish/consume hooks, the `user_step` hook, and the
 | --- | ---: | --- |
 | `protobuf` | 1 | `<Model>.proto`, `wire.json`, `model_wire.cpp`, `wire_conformance.cpp` |
 | `packed` | 2 | `wire.json`, `model_wire.cpp`, `wire_conformance.cpp`; deterministic little-endian |
-| `opaque` | 0 | `wire.json`; no schema and no codec, caller bytes pass through |
+| `opaque` | 0 | unsupported for generated FMUs; only `wire.json` is emitted, with no codec |
 
-Run `pyfmi-interop serializations` to list the installed backends. The packed
-layout, in value-reference order, is `float64` for real, `int32` for integer,
-`uint8` (0/1) for boolean, and a `uint32` byte count followed by UTF-8 bytes for
-string; there is no tag or padding.
+Use `protobuf` when peers need a shipped, versionable schema; use `packed` when
+both ends build from the same interface and want a tagless positional layout.
+`pyfmi-interop serializations` lists installed registry entries; `opaque` is not
+a supported generated-FMU choice. The packed layout, in value-reference order,
+is `float64` for real, `int32` for integer, `uint8` (0/1) for boolean, and a
+`uint32` byte count followed by UTF-8 bytes for string; there is no tag or
+padding.
 
 The payload message is named after the part definition whose interface the
 model carries (`demo_model` for a plain IR model), and each field identifier is
@@ -197,35 +200,35 @@ passing only the runtime for a `none` model.
 
 Transport configuration comes only from build-time metadata and the FMU
 parameter interface; the process environment is never read. The `transport`,
-`bind_address`, and `peer_address` parameters select the backend and endpoint,
+`local_address`, and `peer_address` parameters select the backend and endpoint,
 for example in an SSV parameter set:
 
 ```text
-transport    = udp
-bind_address = 0.0.0.0:7401
-peer_address = 127.0.0.1:7402
+transport     = udp
+local_address = 0.0.0.0:7401
+peer_address  = 127.0.0.1:7402
 ```
 
 - `loopback` — in-process, no endpoint;
-- `udp://<bind-host>:<port>[?peer=<host>:<port>]` — one datagram per frame;
-- `tcp://<bind-host>:<port>[?peer=<host>:<port>]` — stream transport;
+- `udp://<local-host>:<port>[?peer=<host>:<port>]` — one datagram per frame;
+- `tcp://<local-host>:<port>[?peer=<host>:<port>]` — stream transport;
 - `unix:///abs/path.sock` or `unix://@name` (`?peer=` optional) — single-host
   `AF_UNIX` datagram, one datagram per frame;
-- `zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>`
+- `zmq://<local-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>`
   — ZeroMQ, one multipart message per frame. `role`, `mode`, and `topic` are
   channel metadata baked in at build time, not parameters; `topic` is the
   8-byte `wire.model_id` as 16 lowercase hex characters.
 
-Channel `mode` decides who owns the bind side. In `fan-out` the sender PUB-binds
+Channel `mode` decides who owns the local side. In `fan-out` the sender PUB-binds
 and the receiver SUB-connects; in `fan-in` the sender PUB-connects and the
 receiver XSUB-binds (a bound `SUB` receives nothing), resending its subscription
-whenever a peer attaches. Both modes stay best-effort. A binding end uses
-`bind_address`, a connecting end uses `peer_address`:
+whenever a peer attaches. Both modes stay best-effort. A local end uses
+`local_address`, a peer end uses `peer_address`:
 
 ```text
 # fan-out: sender (PUB bind)
-transport    = zmq
-bind_address = 0.0.0.0:5555
+transport     = zmq
+local_address = 0.0.0.0:5555
 
 # fan-out: receiver (SUB connect)
 transport    = zmq
@@ -236,8 +239,8 @@ transport    = zmq
 peer_address = 127.0.0.1:5555
 
 # fan-in: receiver (XSUB bind)
-transport    = zmq
-bind_address = 0.0.0.0:5555
+transport     = zmq
+local_address = 0.0.0.0:5555
 ```
 
 A port of `0` asks the OS for an ephemeral port. A missing or empty `transport`
@@ -253,7 +256,7 @@ bundles only that backend's artifacts. Every FMU also carries
 `resources/transport.json`, which documents the parameter contract, the
 accepted schemes, and the model-id topic; there is no environment fallback.
 `queue_depth` and `deadline_s` are listed there among the recognised keys, but
-the C++ runtime does not consume them; only `transport`, `bind_address`, and
+the C++ runtime does not consume them; only `transport`, `local_address`, and
 `peer_address` affect the selected transport.
 
 ## Package
@@ -278,7 +281,7 @@ the built shared library. The library must exist and match the model name.
 | Command | Purpose |
 | --- | --- |
 | `pyfmi-interop transports` | List the byte transport names (`loopback`, `udp`, `tcp`, `unix`, `zmq`). |
-| `pyfmi-interop serializations` | List the payload backends (`protobuf`, `packed`, `opaque`). |
+| `pyfmi-interop serializations` | List payload registry entries; use `protobuf` or `packed` (`opaque` is unsupported). |
 | `pyfmi-interop inspect --model-json PATH` | Load and validate IR JSON and print the model summary. |
 | `pyfmi-interop schema --model-json PATH --out DIR [--serialization NAME]` | Emit the selected backend's schema bundle (`wire.json`, plus `<Model>.proto` for protobuf). |
 | `pyfmi-interop generate --model-json PATH --out DIR [--serialization NAME] [--role ROLE] [--mode fan-out\|fan-in]` | Generate C++ from IR JSON. |

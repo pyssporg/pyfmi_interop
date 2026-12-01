@@ -23,16 +23,17 @@ Static runtime + model library
 FMI 2.0 CoSimulation .fmu
 
 Wire format: a 56-byte header carrying the length, CRC32, and payload-format
-fields, followed by an opaque, protobuf, or packed payload.
+fields, followed by a caller-defined, protobuf, or packed payload.
 ```
 
 The Python layer is SysML-free and lives in `core/`. It holds `spec.py`
 (`ModelSpec`, `BuildConfig`), `ir.py`, `timing.py`, `attributes.py`, `wire/`,
 `serialization/`, `codegen/`, `builder.py`, `packaging.py`, `pipeline.py`, and
 `adapter.py` (the adapter model and its `pyfmi_interfaces` FMI layer); `cli.py`
-sits at the package root. `core/serialization/` is the payload seam: `protobuf` (canonical),
-`packed` (deterministic little-endian, dependency-free), and `opaque` (caller
-bytes). The old module paths remain as re-export-only compatibility facades.
+sits at the package root. `core/serialization/` is the payload seam: `protobuf`
+(canonical) and `packed` (deterministic little-endian, dependency-free); `opaque`
+is a legacy registry entry and is not supported for generated FMUs. The old
+module paths remain as re-export-only compatibility facades.
 SysML ingestion and the parse-once adapter flow live in `pyfmi_sysml`. The C++
 layer in `src/runtime/` owns the `ModelRuntime` interface, the fixed-step
 realtime scheduler, the wire codec, and the types it shares with the Python
@@ -126,9 +127,10 @@ fields; the write window is stated once in the transport interface
 ## Wire format
 
 - **Payload:** protobuf is the canonical schema for the model interface and the
-  sample values; `packed` is a deterministic little-endian alternative and
-  `opaque` carries caller bytes. The schema carries a version and changes by
-  version, never in place.
+  sample values; `packed` is a deterministic little-endian alternative. `opaque`
+  is a legacy registry entry, not a supported generated backend; format `0`
+  remains the wire tag for raw caller bytes. The schema carries a version and
+  changes by version, never in place.
 - **Framing (v2):** every message has a 56-byte header, CRC32 checks, and an
   explicit `payload_format` tag (`0` opaque, `1` protobuf, `2` packed).
   Framing is the only layer this repository defines beyond the payload.

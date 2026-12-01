@@ -83,13 +83,13 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   and wire field numbering; `role` is channel metadata and never enters the
   codec signature or `wire.json`. Channel owns direction
   (`sender`/`receiver`/`adapter`), `BuildConfig.mode` (`fan-out` default,
-  `fan-in`), bind ownership, and topic identity. Transport owns endpoints and
+  `fan-in`), local ownership, and topic identity. Transport owns endpoints and
   byte movement. Only serialization and transport are chosen at run time; mode
   is baked per artifact, one emitter per backend and one backend per name — a
   name that is unknown or unavailable is an error, not a fallback. Transport
   configuration comes only from build-time metadata (role, mode, serialization,
   model-id topic, generated parameter lookup) and the FMU parameter interface
-  (`transport`, `bind_address`, `peer_address`, causality=parameter,
+  (`transport`, `local_address`, `peer_address`, causality=parameter,
   variability=fixed, initial=exact). The process environment is never read. A
   missing or empty `transport` value for a non-`none` role is an error at
   `fmi2ExitInitializationMode`, never a loopback default. Endpoints stay out of

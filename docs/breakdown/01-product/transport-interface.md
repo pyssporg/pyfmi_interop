@@ -15,24 +15,21 @@ The integrator wiring an FMU to a peer uses this node to know which transport na
 
 ---
 
-Transport is byte movement: it carries whole frames and does not interpret the interface.
-
-The runtime parameters are Strings declared by the interface; the generator does not inject them.
+Transport carries frames and does not interpret the interface.
 
 | Parameter | Selects | Values / meaning |
 |---|---|---|
 | `transport` | byte carrier | `loopback`, `udp`, `tcp`, `unix`, `zmq` |
-| `bind_address` | local endpoint | scheme-specific address |
-| `peer_address` | remote endpoint | scheme-specific address; optional where the transport can learn it |
+| `local_address` | local endpoint | required on the owner; optional on a ZMQ registering side |
+| `peer_address` | peer endpoint | required on the registering side; optional where the transport can learn it |
 
-They are writable in the instantiated state and Initialization Mode, then locked after `fmi2ExitInitializationMode`. The transport name is runtime data, while role and mode are build metadata (`CP-009`).
+They lock after `fmi2ExitInitializationMode`. Transport is runtime data; role and mode are build metadata (`CP-009`).
 
-| Carrier | Frames | Endpoint |
+`loopback` takes no endpoint. `udp`/`tcp`/`unix` require `local_address`; `peer_address` is optional. For `zmq`, ownership is orthogonal to mode:
+
+| Endpoint owner | Publisher uses | Subscriber uses |
 |---|---|---|
-| `loopback` | single-process | no bind or peer |
-| `udp` | datagrams | bind, optional peer |
-| `tcp` | stream | bind, optional peer |
-| `unix` | local datagrams | bind, optional peer |
-| `zmq` | topic-prefixed multipart | bind and peer; required for `fan-in` |
+| Publisher-hosted (standard) | `local_address` | `peer_address` |
+| Subscriber-hosted (reverse) | `peer_address` | `local_address` |
 
-A missing or empty `transport` for a non-`none` role, an unknown name, or a transport that cannot carry the mode fails `fmi2ExitInitializationMode`; there is no loopback or environment fallback. Endpoints stay out of SSD/SSP, and the SSV supplies runtime values.
+The owner accepts registration; the other side registers. `fan-out` currently fixes publisher ownership and `fan-in` fixes subscriber ownership; generalized ownership is proposed. `adapter` owns both. A missing or empty `transport` for a non-`none` role, an unknown name, or an incompatible transport fails `fmi2ExitInitializationMode`; there is no loopback or environment fallback. Endpoints stay out of SSD/SSP; SSV supplies them.

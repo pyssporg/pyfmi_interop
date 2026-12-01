@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Breaking: the FMU parameter `bind_address` is now `local_address`. The public
+  parameter name no longer exposes the old spelling; `peer_address` is unchanged.
 - The Python runtime client (`pyfmi_interop.transport`, `zmq_reference`) is
   gone. The runtime interface is the generated FMU and its parameters, Python
   is build-time only, and the top-level exports shrink to the build contract.

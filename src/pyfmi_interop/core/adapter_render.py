@@ -432,7 +432,7 @@ def _resolve_uri_source(adapter: AdapterModel) -> str:
 
     names = {item.name for item in adapter.parameters}
     transport = "model.transport" if "transport" in names else '""'
-    bind = "model.bind_address" if "bind_address" in names else '""'
+    local = "model.local_address" if "local_address" in names else '""'
     peer = "model.peer_address" if "peer_address" in names else '""'
     role = adapter.role if adapter.role else "none"
     mode = adapter.mode
@@ -441,7 +441,7 @@ def _resolve_uri_source(adapter: AdapterModel) -> str:
 std::string resolve_transport_uri(const {adapter.stem}_Instance& model,
                                   std::string& error) {{
     const std::string scheme = {transport};
-    const std::string bind = {bind};
+    const std::string local = {local};
     const std::string peer = {peer};
     if (scheme.empty()) {{
         error = "parameter 'transport' is required for a transport role; "
@@ -462,43 +462,43 @@ std::string resolve_transport_uri(const {adapter.stem}_Instance& model,
         const std::string role = "{role}";
         const std::string topic = "{topic}";
         const std::string mode = "{mode}";
-        if (bind.empty() && role != "receiver") {{
-            error = "parameter 'bind_address' is required for transport 'zmq'";
+        if (local.empty() && role != "receiver") {{
+            error = "parameter 'local_address' is required for transport 'zmq'";
             return {{}};
         }}
         if (peer.empty() && role != "sender") {{
             error = "parameter 'peer_address' is required for transport 'zmq'";
             return {{}};
         }}
-        const std::string effective_bind =
-            bind.empty() ? std::string("0.0.0.0:0") : bind;
-        std::string uri = "zmq://" + effective_bind + "?";
+        const std::string effective_local =
+            local.empty() ? std::string("0.0.0.0:0") : local;
+        std::string uri = "zmq://" + effective_local + "?";
         if (!peer.empty()) {{
             uri += "peer=" + peer + "&";
         }}
         uri += "role=" + role + "&topic=" + topic + "&mode=" + mode;
         return uri;
     }}
-    if (bind.empty()) {{
-        error = "parameter 'bind_address' is required for transport '" +
+    if (local.empty()) {{
+        error = "parameter 'local_address' is required for transport '" +
                 scheme + "'";
         return {{}};
     }}
     if (scheme == "unix") {{
-        if (bind.front() != '/' && bind.front() != '@') {{
-            error = "parameter 'bind_address' value '" + bind +
+        if (local.front() != '/' && local.front() != '@') {{
+            error = "parameter 'local_address' value '" + local +
                     "' is not an absolute path or '@name' for transport 'unix'";
             return {{}};
         }}
     }} else {{
-        const std::size_t colon = bind.rfind(':');
-        if (colon == std::string::npos || colon == 0u || colon + 1u >= bind.size()) {{
-            error = "parameter 'bind_address' value '" + bind +
+        const std::size_t colon = local.rfind(':');
+        if (colon == std::string::npos || colon == 0u || colon + 1u >= local.size()) {{
+            error = "parameter 'local_address' value '" + local +
                     "' is not a host:port address";
             return {{}};
         }}
     }}
-    std::string uri = scheme + "://" + bind;
+    std::string uri = scheme + "://" + local;
     if (!peer.empty()) {{
         uri += "?peer=" + peer;
     }}

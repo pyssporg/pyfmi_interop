@@ -117,9 +117,10 @@ ModelDefinition IR ─► serializer ─► framing ─► transport
 ```
 
 - **Serializer — compile-time lifetime.** The backend is chosen when the
-  adapter is generated and compiled into it, one schema authority per backend:
-  protobuf canonical, `packed` second, `opaque` for caller bytes. This is the
-  dependency boundary.
+  adapter is generated and compiled into it, one payload authority per backend:
+  protobuf canonical and `packed` the supported positional backend; `opaque` is
+  a legacy registry entry with no generated codec. This is the dependency
+  boundary.
 - **Framing — one authority.** Every backend shares the length-delimited,
   CRC32-checked, version-tagged envelope; wire version 2 adds `payload_format`
   to it. Field numbers are append-only and the reserved range stays reserved.
@@ -138,7 +139,7 @@ the write window is stated once in the transport interface (`CP-010`).
 Runtime behaviour belongs in `in` ports (FMI `causality="input"`), not
 parameters. `resources/transport.json`
 lists `queue_depth` and `deadline_s` among the recognised keys, but the C++
-runtime does not consume them; only `transport`, `bind_address`, and
+runtime does not consume them; only `transport`, `local_address`, and
 `peer_address` select the transport.
 
 One message carries the whole part definition: every input and output signal

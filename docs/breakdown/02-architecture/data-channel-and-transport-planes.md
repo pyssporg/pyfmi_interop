@@ -23,6 +23,6 @@ Three planes, each answering one question, and no plane answers another's.
 | Channel | role direction, mode, bind ownership, topic identity | payload bytes, endpoint syntax |
 | Transport | endpoint grammar, bind/connect syscalls, medium framing, delivery guarantee | topic meaning, payload format |
 
-The data plane has three peers behind one registry — `protobuf`, `packed`, `opaque` — sharing `descriptor.py` and `naming.py`. The channel plane owns role, mode, bind ownership, and topic as `BuildConfig` metadata baked into each artifact; the other four transports are single-peer and carry no channel semantics. The transport plane has five registered backends and never parses the envelope.
+The data plane has two supported peers, `protobuf` and `packed`, sharing `descriptor.py` and `naming.py`; `opaque` remains a registry name but emits only `wire.json` and no codec, so no generated FMU supports it. The channel plane owns role, mode, bind ownership, and topic as `BuildConfig` metadata baked into each artifact; the other four transports are single-peer and carry no channel semantics. The transport plane has five registered backends and never parses the envelope.
 
 The failure condition is a fourth plane, or a second place that decides a topic.

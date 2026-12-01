@@ -27,7 +27,7 @@ def make_sender() -> ModelDefinition:
             "transport", 2, DataType.STRING, Direction.PARAMETER, capacity=16
         ),
         Signal(
-            "bind_address", 3, DataType.STRING, Direction.PARAMETER, capacity=64
+            "local_address", 3, DataType.STRING, Direction.PARAMETER, capacity=64
         ),
         Signal(
             "peer_address", 4, DataType.STRING, Direction.PARAMETER, capacity=64
@@ -69,12 +69,12 @@ def test_packed_transport_descriptor_describes_the_parameter_contract(tmp_path):
 
     assert transport["configuration"] == "parameter"
     assert transport["required"] == ["transport"]
-    assert transport["optional"] == ["bind_address", "peer_address"]
+    assert transport["optional"] == ["local_address", "peer_address"]
     assert transport["schemes"] == ["loopback", "udp", "tcp", "unix", "zmq"]
     assert "zmq" in transport["schemes"]
     assert transport["parameter_keys"] == [
         "transport",
-        "bind_address",
+        "local_address",
         "peer_address",
         "queue_depth",
         "deadline_s",

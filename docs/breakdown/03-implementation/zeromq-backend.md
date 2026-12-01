@@ -24,7 +24,7 @@ A `zmq` message is one multipart pair `[8-byte topic frame, wire frame]`, sent n
 | `fan-out` | PUB bind | SUB connect |
 | `fan-in` | PUB connect | XSUB bind, resend subscription |
 
-`fan-in` uses `XSUB` because a bound `SUB` receives nothing; the binding receiver re-sends `b"\x01" + topic` on attach, since libzmq never replays a late subscription. A binding end takes `bind_address`, a connecting end `peer_address`.
+`fan-in` uses `XSUB` because a bound `SUB` receives nothing; the binding receiver re-sends `b"\x01" + topic` on attach, since libzmq never replays a late subscription. A local end takes `local_address`, a peer end `peer_address`.
 
 - The C++ backend is selected by CMake `PYFMI_INTEROP_WITH_ZMQ=AUTO|ON|OFF` (`cmake/zeromq.cmake:3`).
 - A packaged `zmq` FMU needs libzmq on the target (`README.md:53-56`).

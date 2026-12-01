@@ -1,6 +1,6 @@
 # Wire envelope (v2)
 
-`pyfmi_interop.wire` defines the framing around an opaque payload: a fixed
+`pyfmi_interop.wire` defines the framing around a caller-defined payload: a fixed
 56-byte header, a payload, and two CRC32 checks. The payload schema and its
 generated bindings are a separate contract; this module never parses the
 payload and has no protobuf dependency.
@@ -68,7 +68,7 @@ the receiver can reject a mismatched serializer before parsing:
 
 | Value | Name | Meaning |
 | ---: | --- | --- |
-| 0 | `opaque` | caller-defined bytes; the `opaque` backend |
+| 0 | `opaque` | caller-defined bytes; raw/legacy mode, with no supported generated backend |
 | 1 | `protobuf` | a `<Model>Payload` protobuf message; the `protobuf` backend |
 | 2 | `packed` | the deterministic little-endian packed layout; the `packed` backend |
 
@@ -76,6 +76,8 @@ The tag is exposed on the decoded frame (`DecodedFrame.header.payload_format`
 in Python, `DecodedFrame.frame.header.payload_format` in C++) as an enum. Any
 other value is `UnsupportedPayloadFormat`. Both encoders default to `0`
 (opaque); a generated codec passes `1` (protobuf) or `2` (packed) explicitly.
+Format `0` remains valid on the wire for raw/legacy callers, but no generated
+backend emits it.
 
 ### Rejection rules
 
@@ -231,11 +233,11 @@ Configuration is parsed in one place (`src/transport/src/transport_uri.cpp`):
 
 ```
 loopback
-udp://<bind-host>:<port>[?peer=<host>:<port>]
-tcp://<bind-host>:<port>[?peer=<host>:<port>]
+udp://<local-host>:<port>[?peer=<host>:<port>]
+tcp://<local-host>:<port>[?peer=<host>:<port>]
 unix:///abs/path.sock[?peer=/abs/peer.sock]
 unix://@name[?peer=@peer]
-zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>
+zmq://<local-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>
 ```
 
 `?` starts the first query option and `&` separates later options, so a `zmq`
@@ -250,7 +252,7 @@ URI with no peer uses `?role=...&mode=...&topic=...`.
   send/receive and size rules as UDP (no stream framing). A pathname must be
   absolute; an abstract name starts with `@` and occupies the kernel namespace
   instead of the filesystem. Abstract names need no cleanup. In the FMU
-  parameter interface the bare `bind_address`/`peer_address` values are
+  parameter interface the bare `local_address`/`peer_address` values are
   `/abs/path.sock` and `@name` (the resolver prepends `unix://`). Before
   binding a pathname, an existing entry is unlinked **only if it is a socket**
   (a stale socket left by a crashed process); any other file is refused, so
@@ -266,8 +268,7 @@ URI with no peer uses `?role=...&mode=...&topic=...`.
   `wire.model_id` written as 16 lowercase hex characters. In `fan-out` the
   sender (and adapter) PUB-binds and the receiver SUB-connects; in `fan-in` the
   sender PUB-connects and the receiver XSUB-binds and resends its subscription
-  on connect. A binding end takes `bind_address`, a connecting end
-  `peer_address`. One ZMQ message is the multipart pair `[8-byte topic frame,
+  on connect. A local end takes `local_address`, a peer end `peer_address`. One ZMQ message is the multipart pair `[8-byte topic frame,
   unchanged wire frame]`; sending is non-blocking and latest-wins, and no
   backend reads a clock.
 * IPv6 literals use brackets (`[::1]:port`); the POSIX reference backend
@@ -275,7 +276,7 @@ URI with no peer uses `?role=...&mode=...&topic=...`.
 
 Transport configuration comes only from build-time metadata (role, mode,
 serialization, model-id topic, generated parameter lookup) and the FMU
-parameter interface (`transport`, `bind_address`, `peer_address`,
+parameter interface (`transport`, `local_address`, `peer_address`,
 causality=parameter, variability=fixed, initial=exact). The process environment
 is never read. A missing or empty `transport` value for a non-`none` role is an
 error at `fmi2ExitInitializationMode`, never a loopback default. `none` is not
@@ -340,7 +341,8 @@ class WireModelCodec {
 `this`); a model that returns `nullptr` keeps the historical step-only path.
 The backend is chosen when the model is generated (`--serialization`), and the
 generated codec returns that backend's format id: `protobuf` → `1`, `packed` →
-`2`, `opaque` → `0`. No environment variable selects the serializer. On the
+`2`. Format `0` is the raw/opaque tag and has no supported generated backend.
+No environment variable selects the serializer. On the
 legacy `interop` FMI layer the CMake wire mode (`PYFMI_INTEROP_WIRE`) still
 gates whether the protobuf codec translation unit is compiled; the generated
 adapter compiles the codec its backend emits and does not depend on that mode.
@@ -463,7 +465,8 @@ than a silent fallback. `raw` is fully supported and keeps the envelope
 payload-agnostic: caller bytes are carried unchanged with payload format `0`.
 This mode governs the native runtime and the legacy `interop` FMI layer; the
 adapter selects its codec at generation with `--serialization`
-(`protobuf`, `packed`, or `opaque`) and does not branch on the mode.
+(`protobuf` or `packed`); `opaque` is not a supported generated backend. It does
+not branch on the mode.
 
 ### Build both modes
 

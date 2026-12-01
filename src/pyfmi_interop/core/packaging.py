@@ -187,11 +187,11 @@ def _transport_json(model: ModelDefinition) -> bytes:
     payload = {
         "configuration": "parameter",
         "required": ["transport"],
-        "optional": ["bind_address", "peer_address"],
+        "optional": ["local_address", "peer_address"],
         "schemes": ["loopback", "udp", "tcp", "unix", "zmq"],
         "parameter_keys": [
             "transport",
-            "bind_address",
+            "local_address",
             "peer_address",
             "queue_depth",
             "deadline_s",

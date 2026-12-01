@@ -2,7 +2,7 @@
 
 The public surface is the build path: ``ModelSpec``/``BuildConfig`` in,
 generated sources and a packaged FMU out. The runtime interface is the
-generated FMU and its parameter interface (``transport``, ``bind_address``,
+generated FMU and its parameter interface (``transport``, ``local_address``,
 ``peer_address``); this package is not imported by a runtime endpoint. Python
 remains the generator, the adapter emitter, the packager, and the CLI.
 

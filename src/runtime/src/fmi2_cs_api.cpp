@@ -105,7 +105,7 @@ constexpr char kTransportError[] =
     "parameter 'transport' is required for a transport role; accepted values: "
     "loopback, udp, tcp, unix, zmq";
 
-// Parameter values are deployment configuration: `transport`, `bind_address`,
+// Parameter values are deployment configuration: `transport`, `local_address`,
 // `peer_address`, `queue_depth`, and `deadline_s` are the recognised keys.
 // Build-time metadata (role and model-id topic) is baked into this resolver.
 std::string resolve_transport_uri(
@@ -113,7 +113,7 @@ std::string resolve_transport_uri(
     const std::array<std::uint8_t, wire::kModelIdSize>& model_id,
     std::string& error) {
     const std::string scheme = parameter_text(model, "transport");
-    const std::string bind = parameter_text(model, "bind_address");
+    const std::string local = parameter_text(model, "local_address");
     const std::string peer = parameter_text(model, "peer_address");
     const bool fan_in = mode == ChannelMode::FanIn;
 
@@ -157,9 +157,9 @@ std::string resolve_transport_uri(
             case TransportRole::None:
                 break;
         }
-        // Fan-out keeps the publisher on the bind side; fan-in moves the bind
+        // Fan-out keeps the publisher on the local side; fan-in moves the local
         // side to the XSUB receiver so many publishers can connect.
-        const bool owns_bind =
+        const bool owns_local =
             fan_in ? role == TransportRole::Receiver ||
                          role == TransportRole::Adapter
                    : role == TransportRole::Sender ||
@@ -169,16 +169,16 @@ std::string resolve_transport_uri(
                          role == TransportRole::Adapter
                    : role == TransportRole::Receiver ||
                          role == TransportRole::Adapter;
-        if (owns_bind && bind.empty()) {
-            error = "parameter 'bind_address' is required for transport 'zmq'";
+        if (owns_local && local.empty()) {
+            error = "parameter 'local_address' is required for transport 'zmq'";
             return {};
         }
         if (owns_peer && peer.empty()) {
             error = "parameter 'peer_address' is required for transport 'zmq'";
             return {};
         }
-        const std::string effective_bind =
-            bind.empty() ? std::string("0.0.0.0:0") : bind;
+        const std::string effective_local =
+            local.empty() ? std::string("0.0.0.0:0") : local;
         static constexpr char kHex[] = "0123456789abcdef";
         std::string topic;
         topic.reserve(model_id.size() * 2u);
@@ -186,7 +186,7 @@ std::string resolve_transport_uri(
             topic.push_back(kHex[(byte >> 4) & 0x0fu]);
             topic.push_back(kHex[byte & 0x0fu]);
         }
-        std::string uri = "zmq://" + effective_bind + "?";
+        std::string uri = "zmq://" + effective_local + "?";
         if (!peer.empty()) {
             uri += "peer=" + peer + "&";
         }
@@ -194,18 +194,18 @@ std::string resolve_transport_uri(
                "&mode=" + (fan_in ? "fan-in" : "fan-out");
         return uri;
     }
-    if (bind.empty()) {
-        error = "parameter 'bind_address' is required for transport '" +
+    if (local.empty()) {
+        error = "parameter 'local_address' is required for transport '" +
                 scheme + "'";
         return {};
     }
-    if (scheme == "unix" && bind.front() != '/' && bind.front() != '@') {
-        error = "parameter 'bind_address' value '" + bind +
+    if (scheme == "unix" && local.front() != '/' && local.front() != '@') {
+        error = "parameter 'local_address' value '" + local +
                 "' is not an absolute path or '@name' for transport 'unix'";
         return {};
     }
 
-    std::string uri = scheme + "://" + bind;
+    std::string uri = scheme + "://" + local;
     if (!peer.empty()) {
         uri += "?peer=" + peer;
     }
