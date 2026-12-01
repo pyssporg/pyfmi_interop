@@ -134,7 +134,7 @@ ModelDefinition IR ─► serializer ─► framing ─► transport
 
 The deployment parameter port is initialization-only configuration: its members
 are FMI `causality="parameter"`, `variability="fixed"`, and never wire fields;
-the write window is stated once in the byte-transport contract (`CP-003`).
+the write window is stated once in the transport interface (`CP-010`).
 Runtime behaviour belongs in `in` ports (FMI `causality="input"`), not
 parameters. `resources/transport.json`
 lists `queue_depth` and `deadline_s` among the recognised keys, but the C++

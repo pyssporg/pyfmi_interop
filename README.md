@@ -119,8 +119,8 @@ options and consumes IR JSON only.
 
 Deployment parameters are initialization configuration: `InteropDeployment`
 members are FMI `causality="parameter"`, `variability="fixed"`, and never wire
-fields; the write window is stated once in the byte-transport contract
-(`docs/breakdown/01-product/byte-transport-contract.md`). Runtime behaviour belongs in
+fields; the write window is stated once in the transport interface
+(`docs/breakdown/01-product/transport-interface.md`). Runtime behaviour belongs in
 `in` ports (FMI `causality="input"`), not parameters.
 
 ## Wire format

@@ -243,8 +243,8 @@ bind_address = 0.0.0.0:5555
 A port of `0` asks the OS for an ephemeral port. A missing or empty `transport`
 value for a non-`none` role is an error at `fmi2ExitInitializationMode`, never
 a loopback default. Those parameters are initialization configuration and never
-wire fields; the write window is stated once in the byte-transport contract
-(`docs/breakdown/01-product/byte-transport-contract.md`). Runtime behaviour belongs in
+wire fields; the write window is stated once in the transport interface
+(`docs/breakdown/01-product/transport-interface.md`). Runtime behaviour belongs in
 `in` ports (`causality="input"`), not parameters. The full grammar, framing,
 and validation rules are in `docs/wire.md`.
 
