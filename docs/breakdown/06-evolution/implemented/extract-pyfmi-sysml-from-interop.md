@@ -2,7 +2,7 @@
 id: IMP-005
 type: imp
 title: Extract pyfmi_sysml from the interop sysml boundary
-summary: A separate pyfmi_sysml composition layer loads through pycps_sysml2, reduces once, maps to ModelSpec, and calls the interop generator
+summary: A separate pyfmi_sysml composition layer loads through pycps_sysml, reduces once, maps to ModelSpec, and calls the interop generator
 date: 2026-11-22
 status: implemented
 related: [ID-007]

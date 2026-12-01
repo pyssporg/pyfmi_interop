@@ -174,6 +174,7 @@ def _runtime_json(
         "serialization": serialization,
         "format_id": get_serialization(serialization).format_id,
         "role": model.role,
+        "mode": model.mode,
         "interface": model.interface,
     }
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -196,18 +197,48 @@ def _transport_json(model: ModelDefinition) -> bytes:
             "deadline_s",
         ],
         "role": model.role,
+        "mode": model.mode,
         "topic": topic,
-        "uri_examples": [
-            "loopback",
-            "udp://239.0.0.1:5000",
-            "tcp://127.0.0.1:5001",
-            "unix:///tmp/model.sock",
-            "unix://@model-name",
-            f"zmq://127.0.0.1:5555?role=sender&topic={topic}",
-            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}",
-        ],
+        "uri_examples": _uri_examples(topic, model.mode),
     }
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+#: Transports other than ZMQ have one addressing form regardless of channel mode.
+_BASE_URI_EXAMPLES = (
+    "loopback",
+    "udp://239.0.0.1:5000",
+    "tcp://127.0.0.1:5001",
+    "unix:///tmp/model.sock",
+    "unix://@model-name",
+)
+
+
+def _uri_examples(topic: str, mode: str) -> list[str]:
+    """Return mode-aware transport examples.
+
+    In ``fan-out`` the publisher binds and receivers connect.  In ``fan-in``
+    the receiver is the convergence point and binds, while senders connect.
+    """
+
+    examples = list(_BASE_URI_EXAMPLES)
+    if mode == "fan-in":
+        examples.append(
+            f"zmq://0.0.0.0:5555?role=receiver&topic={topic}&mode=fan-in"
+        )
+        examples.append(
+            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
+            "&mode=fan-in"
+        )
+    else:
+        examples.append(
+            f"zmq://127.0.0.1:5555?role=sender&topic={topic}&mode=fan-out"
+        )
+        examples.append(
+            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
+            "&mode=fan-out"
+        )
+    return examples
 
 
 def _zip_info(name: str) -> ZipInfo:

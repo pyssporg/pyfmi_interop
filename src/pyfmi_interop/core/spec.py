@@ -6,8 +6,8 @@ composition layer is the producer of a ``ModelSpec``; the generator does not
 parse a source dialect.
 
 ``BuildConfig`` carries the choices that belong to a generation run rather than
-to the interface itself: the serialization backend, the wire role and the
-adapter prefix.
+to the interface itself: the serialization backend, the wire role, the channel
+mode and the adapter prefix.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from .channel import validate_mode
 from .ir import ModelDefinition, RateGroup, Signal, deterministic_guid
 
 __all__ = ["BuildConfig", "ModelSpec"]
@@ -27,6 +28,10 @@ class BuildConfig:
     serialization: str = "protobuf"
     role: str | None = None  # None = derive from causality
     prefix: str | None = None  # adapter naming override, ignored by the interop facade
+    mode: str = "fan-out"  # build-time channel mode
+
+    def __post_init__(self) -> None:
+        validate_mode(self.mode)
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,7 @@ class ModelSpec:
             interface=self.interface,
             role=options.role,
             serialization=options.serialization,
+            mode=options.mode,
         )
 
     def validate(self) -> None:

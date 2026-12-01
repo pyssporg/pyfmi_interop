@@ -16,6 +16,7 @@ from . import __version__
 from .builder import build_model
 from .codegen import generate_model
 from .core import BuildConfig
+from .core.channel import MODES
 from .ir import ModelDefinition, model_from_dict
 from .packaging import package_fmu
 from .roles import ROLES
@@ -73,6 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Narrow the role derived from FMI causality.",
     )
+    generate_parser.add_argument(
+        "--mode",
+        choices=MODES,
+        default="fan-out",
+        help="Build-time channel mode (default: fan-out).",
+    )
     build_parser_ = subparsers.add_parser(
         "build",
         help="Build a generated model source tree.",
@@ -129,7 +136,11 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         target = generate_model(
             model,
             args.out,
-            BuildConfig(serialization=args.serialization, role=args.role),
+            BuildConfig(
+                serialization=args.serialization,
+                role=args.role,
+                mode=args.mode,
+            ),
         )
         print(f"Generated model sources at {target}")
         return 0

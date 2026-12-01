@@ -101,8 +101,8 @@ the shared parent.
 The layout is intentionally incompatible. A v1 reader sees wire version `2`
 at offset 4 and raises `UnsupportedWireVersion`; it never misreads a v2 frame
 as v1. A v2 reader likewise rejects a v1 frame (`wire version 1 is not
-supported (expected 2)`). There is no dual-version decoder: both ends must be
-upgraded together. The `model_id` domain separator moved to v2 with the same
+supported (expected 2)`). There is no dual-version decoder: both codec
+implementations must be upgraded together, and neither is a runtime endpoint. The `model_id` domain separator moved to v2 with the same
 bump, so a v1 identity and a v2 identity can never be confused.
 
 ## Model id derivation
@@ -235,11 +235,11 @@ udp://<bind-host>:<port>[?peer=<host>:<port>]
 tcp://<bind-host>:<port>[?peer=<host>:<port>]
 unix:///abs/path.sock[?peer=/abs/peer.sock]
 unix://@name[?peer=@peer]
-zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&topic=<16 hex>
+zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>
 ```
 
 `?` starts the first query option and `&` separates later options, so a `zmq`
-URI with no peer uses `?role=...&topic=...`.
+URI with no peer uses `?role=...&mode=...&topic=...`.
 
 * `<port>` is decimal; `0` asks the OS for an ephemeral port.
 * UDP: one datagram is one frame. Frames larger than 65507 bytes are rejected
@@ -260,19 +260,20 @@ URI with no peer uses `?role=...&topic=...`.
   it connects. The envelope is self-delimiting, so partial reads are buffered
   until the 56-byte header yields `payload_length` and the whole frame is
   present. A peer disconnect closes that connection without blocking the step.
-* ZeroMQ: `zmq` is the fifth backend. `role` and `topic` are build-time
-  metadata appended by the generator or facade, not user parameters, and are
-  invalid on non-`zmq` schemes. `topic` is the 8-byte `wire.model_id` written
-  as 16 lowercase hex characters. A sender PUB-binds and requires
-  `bind_address`; a receiver SUB-connects and requires `peer_address`, leaving
-  `bind_address` unused (`0.0.0.0:0`); an adapter PUB-binds and SUB-connects
-  and requires both. One ZMQ message is the multipart pair `[8-byte topic
-  frame, unchanged wire frame]`; sending is non-blocking and latest-wins, and
-  no backend reads a clock.
+* ZeroMQ: `zmq` is the fifth backend. `role`, `mode`, and `topic` are channel
+  metadata baked in at build time by the generator or facade, not user
+  parameters, and are invalid on non-`zmq` schemes; `topic` is the 8-byte
+  `wire.model_id` written as 16 lowercase hex characters. In `fan-out` the
+  sender (and adapter) PUB-binds and the receiver SUB-connects; in `fan-in` the
+  sender PUB-connects and the receiver XSUB-binds and resends its subscription
+  on connect. A binding end takes `bind_address`, a connecting end
+  `peer_address`. One ZMQ message is the multipart pair `[8-byte topic frame,
+  unchanged wire frame]`; sending is non-blocking and latest-wins, and no
+  backend reads a clock.
 * IPv6 literals use brackets (`[::1]:port`); the POSIX reference backend
   currently implements IPv4 sockets.
 
-Transport configuration comes only from build-time metadata (role,
+Transport configuration comes only from build-time metadata (role, mode,
 serialization, model-id topic, generated parameter lookup) and the FMU
 parameter interface (`transport`, `bind_address`, `peer_address`,
 causality=parameter, variability=fixed, initial=exact). The process environment
@@ -317,14 +318,17 @@ and `record_model_id_mismatch()` update them without changing the ABI.
 
 ### Roles and serialization
 
-The generated model reports its role and codec through the optional
-`WireModelCodec` interface (`src/runtime/include/pyfmi_interop/runtime/model_runtime.hpp`):
+The generated model reports its role, channel mode, and codec through the
+optional `WireModelCodec` interface
+(`src/runtime/include/pyfmi_interop/runtime/model_runtime.hpp`):
 
 ```cpp
 enum class TransportRole { None, Sender, Receiver, Adapter };
+enum class ChannelMode { FanOut, FanIn };
 
 class WireModelCodec {
     virtual TransportRole transport_role() const = 0;
+    virtual ChannelMode channel_mode() const noexcept { return ChannelMode::FanOut; }
     virtual wire::PayloadFormat payload_format() const = 0;
     virtual bool wire_model_id(std::array<std::uint8_t, 8>& out) const = 0;
     virtual bool encode_wire_payload(std::string&, std::string&) const = 0;
@@ -354,23 +358,6 @@ A frame with a bad CRC, a mismatched model id, a mismatched serializer, or a
 payload the codec rejects is dropped and counted; the step continues with the
 previous input values rather than failing or injecting NaN.
 
-### Python reference subscriber
-
-`pyfmi_interop.zmq_reference` is an optional Python reference for the `zmq`
-transport; the `pyfmi-interop[zmq]` extra adds `pyzmq>=25`. It is not a
-production transport and reads no clock.
-
-On ZeroMQ one message is exactly two frames: frame 0 is the 8-byte model id
-(the subscription topic) and frame 1 is one complete wire frame (56-byte
-envelope plus payload), unchanged. There is no extra length prefix. A
-`Subscriber` matches the topic and the decoded header's model id, then decodes
-frame 1 with `pyfmi_interop.wire.decode`; a `Publisher` sends the pair
-non-blocking and reports refusal instead of waiting.
-
-The C++ `zmq` backend now exists in `src/transport/src/zmq_transport.cpp` and
-is the authoritative runtime. This module exercises the same convention from
-Python so downstream repositories can build Python subscribers.
-
 ## Schema bundle
 
 Every packaged FMU carries the selected backend's schema next to its binary,
@@ -386,9 +373,11 @@ byte-identically on repeated runs: JSON keys are sorted, floats use the
 shortest round-tripping form, and neither artifact contains a timestamp or a
 filesystem path. `wire.json` records the backend (`format`, `format_id`), the
 schema format version, model name, GUID, model id as 16 hex characters (the
-same 8-byte id the envelope carries), step size when the model has one, role,
+same 8-byte id the envelope carries), step size when the model has one,
 `payload_message`, and `proto_package`, followed by the ordered `signals`
-list. The legacy `interop` layer orders signals by `(value_reference, name)`
+list. Role, mode, and topic are channel metadata baked into the transport URI;
+they are not wire fields and never appear in `wire.json`.
+The legacy `interop` layer orders signals by `(value_reference, name)`
 and writes each entry as `{id, name, field, wire, data_type, direction,
 rate_hz, unit, capacity}` plus `rate_groups`; `id` is the FMI value reference.
 The adapter layer orders signals by name with fields `1..n` and
@@ -436,7 +425,7 @@ model-id domain separator and `<d`/`<IB` record layout, magic `PFMI`, version
 | `src/transport/include/pyfmi_interop/transport/udp_transport.hpp` | One-datagram-per-frame UDP backend |
 | `src/transport/include/pyfmi_interop/transport/tcp_transport.hpp` | Stream backend with envelope reassembly |
 | `src/transport/include/pyfmi_interop/transport/unix_transport.hpp` | One-datagram-per-frame `AF_UNIX`/`SOCK_DGRAM` backend (pathname or abstract) |
-| `src/transport/include/pyfmi_interop/transport/zmq_transport.hpp` | ZeroMQ backend: PUB bind and/or SUB connect, multipart topic + wire frame |
+| `src/transport/include/pyfmi_interop/transport/zmq_transport.hpp` | ZeroMQ backend: channel mode picks PUB bind / SUB connect or PUB connect / XSUB bind, multipart topic + wire frame |
 | `src/runtime/include/pyfmi_interop/runtime/payload.hpp` | `PayloadCodec` interface plus the compile-time `payload_mode_name()` |
 | `src/runtime/src/payload.cpp` | Reports the selected payload mode to dependents |
 

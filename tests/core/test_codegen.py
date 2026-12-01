@@ -196,7 +196,8 @@ def test_role_is_derived_from_causality(tmp_path):
     model = json.loads((target / "model.json").read_text(encoding="utf-8"))
     wire_json = json.loads((target / "wire.json").read_text(encoding="utf-8"))
     assert model["role"] == "adapter"
-    assert wire_json["role"] == "adapter"
+    # The role is a channel-plane fact; the data-plane descriptor omits it.
+    assert "role" not in wire_json
 
     receiver = ModelDefinition(
         name="receiver_model",
@@ -209,6 +210,36 @@ def test_role_is_derived_from_causality(tmp_path):
             encoding="utf-8"
         )
     )["role"] == "receiver"
+
+
+def test_channel_mode_defaults_to_fan_out_in_model_json_and_codec(tmp_path):
+    target = generate_model(make_model(), tmp_path / "gen")
+    model = json.loads((target / "model.json").read_text(encoding="utf-8"))
+    header = (target / "model_runtime.hpp").read_text(encoding="utf-8")
+    source = (target / "model_runtime.cpp").read_text(encoding="utf-8")
+
+    assert model["mode"] == "fan-out"
+    assert (
+        "pyfmi_interop::ChannelMode channel_mode() const noexcept override;"
+        in header
+    )
+    assert (
+        "pyfmi_interop::ChannelMode GeneratedWireCodec::channel_mode() "
+        "const noexcept {\n"
+        "    return pyfmi_interop::ChannelMode::FanOut;\n"
+        "}" in source
+    )
+
+
+def test_channel_mode_fan_in_reaches_model_json_and_codec(tmp_path):
+    target = generate_model(
+        make_model(), tmp_path / "gen", BuildConfig(mode="fan-in")
+    )
+    model = json.loads((target / "model.json").read_text(encoding="utf-8"))
+    source = (target / "model_runtime.cpp").read_text(encoding="utf-8")
+
+    assert model["mode"] == "fan-in"
+    assert "return pyfmi_interop::ChannelMode::FanIn;" in source
 
 
 def test_role_override_cannot_widen_the_interface(tmp_path):
@@ -252,7 +283,7 @@ def test_packed_backend_emits_descriptor_without_proto(tmp_path):
     wire_json = (target / "wire.json").read_text(encoding="utf-8")
     assert '"format": "packed"' in wire_json
     assert '"format_id": 2' in wire_json
-    assert '"role": "adapter"' in wire_json
+    assert '"role"' not in wire_json
 
 
 def test_factory_is_global_extern_c(tmp_path):

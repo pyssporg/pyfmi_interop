@@ -61,15 +61,13 @@ class Serialization(ABC):
         """Return ``{filename: bytes}`` for every artifact this backend emits."""
 
     @abstractmethod
-    def generate_codec(
-        self, model: ModelDefinition, out: str | Path, role: str
-    ) -> list[Path]:
+    def generate_codec(self, model: ModelDefinition, out: str | Path) -> list[Path]:
         """Write the backend's codec sources and return their paths.
 
         An opaque or not-yet-implemented native codec returns an empty list;
         the model source tree then compiles without a payload translation unit.
-        The method receives the whole model and the resolved role, so a backend
-        may emit arbitrary code from those inputs.
+        The method receives the whole model, so a backend may emit arbitrary
+        code from those inputs.
         """
 
     def payload_message(self, model: ModelDefinition) -> str:

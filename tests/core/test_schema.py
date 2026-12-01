@@ -172,7 +172,8 @@ def test_wire_json_projects_every_signal_with_ir_metadata():
     assert payload["format_id"] == 1
     assert payload["model"] == "demo_model"
     assert payload["interface"] == "demo_model"
-    assert payload["role"] == "adapter"
+    # The data-plane descriptor carries no channel role.
+    assert "role" not in payload
     assert payload["guid"] == deterministic_guid("demo_model")
     assert payload["model_id"] == model_id(model).hex()
     assert payload["step_size_s"] == 0.01

@@ -59,7 +59,7 @@ pyfmi-interop inspect --model-json build/actuator_link/model.json
 ## Python API
 
 The public core contract is `ModelSpec` (the interface) plus `BuildConfig`
-(serialization, role, prefix). `compile_model` runs generate, build, and package
+(serialization, role, prefix, mode). `compile_model` runs generate, build, and package
 in one call; `generate_model`, `build_model`, and `package_fmu` are the stages:
 
 ```python
@@ -67,8 +67,13 @@ from pyfmi_interop.core import BuildConfig, ModelSpec, compile_model
 
 spec = ModelSpec(name="demo", signals=(...), step_size_s=0.001)
 result = compile_model(spec, "build/demo",
-                       config=BuildConfig(serialization="packed"))
+                       config=BuildConfig(serialization="packed", mode="fan-out"))
 ```
+
+`BuildConfig.mode` selects the channel arrangement baked into the artifact:
+`fan-out` (the default, sender PUB-binds, receiver SUB-connects) or `fan-in`
+(sender PUB-connects, receiver XSUB-binds). It is a build choice, not a runtime
+parameter, and `pyfmi-interop generate --mode` selects the same value.
 
 `generate_model(spec, out_dir, config)` emits the interop facade for the
 realtime model. The adapter model and its `pyfmi_interfaces` facade live in
@@ -140,9 +145,9 @@ inverse of FMI causality: an FMI input is wire `out`, an FMI output is wire
 `in`, and parameters are `none`.
 
 The interface role is derived from causality (`sender` inputs only, `receiver`
-outputs only, `adapter` both, `none` neither) and written to `model.json` and
-`wire.json`. `--role` may narrow it; a role that needs a causality the
-interface does not carry is refused.
+outputs only, `adapter` both, `none` neither), written to `model.json`, and
+carried as channel metadata in the generated transport URI. `--role` may narrow
+it; a role that needs a causality the interface does not carry is refused.
 
 `model_impl.hpp` holds the empty `user_step` hook and is the one generated file
 meant to be edited for model equations. Everything else is build output: change
@@ -206,29 +211,40 @@ peer_address = 127.0.0.1:7402
 - `tcp://<bind-host>:<port>[?peer=<host>:<port>]` — stream transport;
 - `unix:///abs/path.sock` or `unix://@name` (`?peer=` optional) — single-host
   `AF_UNIX` datagram, one datagram per frame;
-- `zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&topic=<16 hex>`
-  — ZeroMQ, one multipart message per frame. `role` and `topic` are build-time
-  metadata appended by the generator or facade, not parameters; `topic` is the
+- `zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=fan-out|fan-in&topic=<16 hex>`
+  — ZeroMQ, one multipart message per frame. `role`, `mode`, and `topic` are
+  channel metadata baked in at build time, not parameters; `topic` is the
   8-byte `wire.model_id` as 16 lowercase hex characters.
 
-A `zmq` sender PUB-binds and needs `bind_address`; a receiver SUB-connects and
-needs `peer_address`:
+Channel `mode` decides who owns the bind side. In `fan-out` the sender PUB-binds
+and the receiver SUB-connects; in `fan-in` the sender PUB-connects and the
+receiver XSUB-binds (a bound `SUB` receives nothing), resending its subscription
+whenever a peer attaches. Both modes stay best-effort. A binding end uses
+`bind_address`, a connecting end uses `peer_address`:
 
 ```text
-# sender (PUB bind)
+# fan-out: sender (PUB bind)
 transport    = zmq
 bind_address = 0.0.0.0:5555
 
-# receiver (SUB connect)
+# fan-out: receiver (SUB connect)
 transport    = zmq
 peer_address = 127.0.0.1:5555
+
+# fan-in: sender (PUB connect)
+transport    = zmq
+peer_address = 127.0.0.1:5555
+
+# fan-in: receiver (XSUB bind)
+transport    = zmq
+bind_address = 0.0.0.0:5555
 ```
 
 A port of `0` asks the OS for an ephemeral port. A missing or empty `transport`
 value for a non-`none` role is an error at `fmi2ExitInitializationMode`, never
 a loopback default. Those parameters are initialization configuration and never
 wire fields; the write window is stated once in the byte-transport contract
-(`docs/breakdown/01-product/adapter-contract.md`). Runtime behaviour belongs in
+(`docs/breakdown/01-product/byte-transport-contract.md`). Runtime behaviour belongs in
 `in` ports (`causality="input"`), not parameters. The full grammar, framing,
 and validation rules are in `docs/wire.md`.
 
@@ -265,7 +281,7 @@ the built shared library. The library must exist and match the model name.
 | `pyfmi-interop serializations` | List the payload backends (`protobuf`, `packed`, `opaque`). |
 | `pyfmi-interop inspect --model-json PATH` | Load and validate IR JSON and print the model summary. |
 | `pyfmi-interop schema --model-json PATH --out DIR [--serialization NAME]` | Emit the selected backend's schema bundle (`wire.json`, plus `<Model>.proto` for protobuf). |
-| `pyfmi-interop generate --model-json PATH --out DIR [--serialization NAME] [--role ROLE]` | Generate C++ from IR JSON. |
+| `pyfmi-interop generate --model-json PATH --out DIR [--serialization NAME] [--role ROLE] [--mode fan-out\|fan-in]` | Generate C++ from IR JSON. |
 | `pyfmi-interop build DIR [--build-dir DIR]` | Configure and build a generated model with CMake. |
 | `pyfmi-interop package DIR --library PATH --out FILE.fmu` | Write the FMI 2.0 description and deterministic FMU archive. |
 

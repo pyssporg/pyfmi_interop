@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from pyfmi_interop import cli
@@ -74,6 +75,8 @@ def test_generate_from_model_json(tmp_path, capsys):
     assert (out_dir / "model_runtime.cpp").is_file()
     assert (out_dir / "CMakeLists.txt").is_file()
     assert (out_dir / "model.json").is_file()
+    model_json = json.loads((out_dir / "model.json").read_text(encoding="utf-8"))
+    assert model_json["mode"] == "fan-out"
 
 
 def test_generate_with_an_explicit_serialization(tmp_path, capsys):
@@ -97,6 +100,31 @@ def test_generate_with_an_explicit_serialization(tmp_path, capsys):
     assert "Generated model sources at" in capsys.readouterr().out
     assert not (out_dir / "demo_model.proto").exists()
     assert '"format": "packed"' in (out_dir / "wire.json").read_text(encoding="utf-8")
+
+
+def test_generate_with_an_explicit_channel_mode(tmp_path, capsys):
+    path = write_fixture(tmp_path)
+    out_dir = tmp_path / "fan_in"
+
+    assert (
+        cli.main(
+            [
+                "generate",
+                "--model-json",
+                str(path),
+                "--out",
+                str(out_dir),
+                "--mode",
+                "fan-in",
+            ]
+        )
+        == 0
+    )
+    assert "Generated model sources at" in capsys.readouterr().out
+    model_json = json.loads((out_dir / "model.json").read_text(encoding="utf-8"))
+    assert model_json["mode"] == "fan-in"
+    source = (out_dir / "model_runtime.cpp").read_text(encoding="utf-8")
+    assert "return pyfmi_interop::ChannelMode::FanIn;" in source
 
 
 def test_missing_model_json_is_an_error(tmp_path, capsys):

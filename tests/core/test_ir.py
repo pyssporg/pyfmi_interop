@@ -199,3 +199,28 @@ def test_units_distinguish_unspecified_from_dimensionless(tmp_path) -> None:
 def test_non_string_units_are_rejected() -> None:
     with pytest.raises(ir.ProjectionError, match="unit must be a string or None"):
         _signal("bad", unit=5)  # type: ignore[arg-type]
+
+
+def test_mode_round_trips_and_defaults_for_old_model_json() -> None:
+    model = ir.ModelDefinition(
+        name="demo",
+        guid=ir.deterministic_guid("demo"),
+        step_size_s=0.01,
+        mode="fan-in",
+    )
+
+    payload = ir.model_to_dict(model)
+    assert payload["mode"] == "fan-in"
+    assert ir.model_from_dict(payload).mode == "fan-in"
+
+    legacy = dict(payload)
+    legacy.pop("mode")
+    assert ir.model_from_dict(legacy).mode == "fan-out"
+
+    with pytest.raises(ValueError, match="unknown channel mode"):
+        ir.ModelDefinition(
+            name="demo",
+            guid=ir.deterministic_guid("demo"),
+            step_size_s=0.01,
+            mode="nope",
+        )

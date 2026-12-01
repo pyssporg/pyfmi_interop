@@ -50,7 +50,7 @@ def test_duplicate_registration_is_an_error():
         def schema_files(self, model):
             return {}
 
-        def generate_codec(self, model, out, role):
+        def generate_codec(self, model, out):
             return []
 
     with pytest.raises(ValueError, match="already registered"):

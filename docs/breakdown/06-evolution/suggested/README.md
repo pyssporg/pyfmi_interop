@@ -1,11 +1,7 @@
----
-title: Suggested
-summary: Candidate improvements that are not yet selected for implementation.
-date: 2026-11-20
----
-
 # Suggested
 
-Candidate improvements. Each IMP is one screen: question, evidence, change, risk,
-acceptance. Selection moves the file to `../selected/` and sets `status:
-selected`; implementation is not implied by selection.
+Candidate improvements: each IMP is a scoped candidate, not implementation
+approval. Read one for its question, evidence, change, risk, and acceptance.
+Selection moves the file to `../selected/` and sets its status to `selected`.
+
+Contents: [`INDEX.md`](INDEX.md).

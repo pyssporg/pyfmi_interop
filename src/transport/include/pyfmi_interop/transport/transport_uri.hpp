@@ -22,12 +22,14 @@ struct Endpoint {
 //   unix://<abs-path>|@<abstract-name>[?peer=<abs-path>|@<abstract-name>]
 //   zmq://<bind-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter
 //                                                 &topic=<16 hex>
+//                                                 [&mode=fan-out|fan-in]
 // A port of 0 asks the OS for an ephemeral port.  The peer form of tcp is
 // connect mode; without it the backend listens.  A unix address is kept in
 // `bind_path`/`peer_path` exactly as written; `bind`/`peer` stay IP-only.
-// Query options are introduced by '?' and separated by '&'.  `role` and `topic`
-// are required for and valid only with the `zmq` scheme; `topic` is exactly 16
-// hexadecimal characters naming the 8-byte model id.
+// Query options are introduced by '?' and separated by '&'.  `role`, `topic` and
+// `mode` are valid only with the `zmq` scheme; `topic` is exactly 16 hexadecimal
+// characters naming the 8-byte model id.  `mode` is optional and defaults to
+// fan-out.
 struct Uri {
     std::string scheme;
     Endpoint bind;
@@ -36,6 +38,7 @@ struct Uri {
     std::optional<std::string> peer_path;
     std::optional<std::string> role;
     std::optional<std::string> topic;
+    std::optional<std::string> mode;
 
     bool has_peer() const noexcept { return peer.has_value() || peer_path.has_value(); }
 };

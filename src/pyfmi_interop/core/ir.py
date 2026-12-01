@@ -38,6 +38,8 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Iterable, Mapping
 
+from .channel import validate_mode
+
 __all__ = [
     "DataType",
     "Direction",
@@ -359,6 +361,8 @@ class ModelDefinition:
     role: str | None = None
     #: Serialization backend that generated this model (``protobuf``/...).
     serialization: str | None = None
+    #: Build-time channel mode (``fan-out``/``fan-in``).
+    mode: str = "fan-out"
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -382,6 +386,7 @@ class ModelDefinition:
         ):
             if value is not None and (not isinstance(value, str) or not value):
                 raise ValueError(f"{label} must be a non-empty string or None")
+        validate_mode(self.mode)
 
     @property
     def base_period_s(self) -> float | None:
@@ -599,6 +604,7 @@ def model_from_dict(payload: Mapping[str, Any]) -> ModelDefinition:
         interface=payload.get("interface"),
         role=payload.get("role"),
         serialization=payload.get("serialization"),
+        mode=payload.get("mode", "fan-out"),
     )
 
 

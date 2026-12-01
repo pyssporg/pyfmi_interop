@@ -12,7 +12,6 @@ import json
 import math
 
 from ..ir import ModelDefinition, ProjectionError
-from ..roles import derive_role
 from ..wire import model_id
 from .naming import (
     field_identifiers,
@@ -48,7 +47,6 @@ def render_wire_json(
     fields = field_identifiers(model)
     signals = wire_signals(model)
     interface = model.interface or model.name
-    role = model.role or derive_role(model)
     payload = {
         "format": serialization,
         "format_id": format_id,
@@ -70,7 +68,6 @@ def render_wire_json(
             }
             for group in sorted(model.rate_groups, key=lambda item: item.name)
         ],
-        "role": role,
         "signals": [
             {
                 "id": signal.value_reference,

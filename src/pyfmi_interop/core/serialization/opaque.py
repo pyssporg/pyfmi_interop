@@ -46,9 +46,7 @@ class OpaqueSerialization(Serialization):
             )
         }
 
-    def generate_codec(
-        self, model: ModelDefinition, out: str | Path, role: str
-    ) -> list[Path]:
+    def generate_codec(self, model: ModelDefinition, out: str | Path) -> list[Path]:
         return []
 
 

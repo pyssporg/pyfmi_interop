@@ -32,11 +32,12 @@ become. It is the first document to read, not a reference of last resort.
 model that carries its interface on one versioned wire format, and packages the
 result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
 
-- The Python layer is a SysML-free `src/pyfmi_interop/core/` (public
-  `ModelSpec`/`BuildConfig`, IR, wire, serialization, codegen, build, packaging,
-  `compile_model`). It takes IR JSON or a `ModelSpec`, emits C++, CMake, the
-  wire schema, and the adapter model, builds the native model, and packages the
-  FMU.
+- The Python layer is a SysML-free build path in `src/pyfmi_interop/core/`
+  (public `ModelSpec`/`BuildConfig`, IR, serialization, codegen, build,
+  packaging, `compile_model`). It takes IR JSON or a `ModelSpec`, emits C++,
+  CMake, the wire schema, and the adapter model, builds the native model, and
+  packages the FMU. It is never a runtime endpoint; `.wire` is retained only as
+  a conformance oracle.
 - SysML ingestion lives in the separate `pyfmi_sysml` composition layer: it
   loads through `pycps_sysml`, reduces once to a parser-free `Reduction`, maps
   it to `ModelSpec`, and calls the interop generator; interop never parses SysML
@@ -69,19 +70,24 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   serialization backend has exactly one schema emitter:
   `src/pyfmi_interop/core/serialization/protobuf.py` for the canonical protobuf
   payload (`core/schema.py` is its backwards-compatible facade) and the `packed`
-  backend for the packed layout. Both ends must reproduce the same conformance
-  vectors; no protocol-specific branch grows elsewhere.
+  backend for the packed layout. The Python and C++ codec implementations must
+  reproduce the same conformance vectors; neither is a peer endpoint, and no
+  protocol-specific branch grows elsewhere.
 - **One specification in, artifacts out.** The input is IR JSON or a
   `ModelSpec`. SysML is parsed and reduced to a parser-free `Reduction` once in
   `pyfmi_sysml`, which calls `generate_adapter` with the resulting
   `ParsedModel`; interop never loads a source or re-resolves the export unit.
   Each artifact owns one FMI facade — the core its interop facade, the adapter
   the `pyfmi_interfaces` generator's — and they never share a binary.
-- **Two registered seams.** Serialization is chosen when the adapter is
-  generated, one emitter per backend; transports are chosen at run time by
-  name — loopback, UDP, TCP, Unix, ZMQ. A name resolves to one backend, an
-  unknown or unavailable backend is an error rather than a fallback. Transport
-  configuration comes only from build-time metadata (role, serialization,
+- **Three planes, two registered seams.** Data owns the payload, its format id,
+  and wire field numbering; `role` is channel metadata and never enters the
+  codec signature or `wire.json`. Channel owns direction
+  (`sender`/`receiver`/`adapter`), `BuildConfig.mode` (`fan-out` default,
+  `fan-in`), bind ownership, and topic identity. Transport owns endpoints and
+  byte movement. Only serialization and transport are chosen at run time; mode
+  is baked per artifact, one emitter per backend and one backend per name — a
+  name that is unknown or unavailable is an error, not a fallback. Transport
+  configuration comes only from build-time metadata (role, mode, serialization,
   model-id topic, generated parameter lookup) and the FMU parameter interface
   (`transport`, `bind_address`, `peer_address`, causality=parameter,
   variability=fixed, initial=exact). The process environment is never read. A
@@ -89,7 +95,12 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   `fmi2ExitInitializationMode`, never a loopback default. Endpoints stay out of
   SSD/SSP so the SSP remains portable; the SSV parameter set supplies runtime
   values.
-- **Wire envelope owns the ZMQ topic; libzmq owns movement.** Modules decide what a message is and what guarantee is required; ZMQ decides how bytes move. Frame bytes are never interpreted in socket code, and no module may claim a delivery property libzmq does not provide. Best-effort fan-out is the accepted default; a lossless consumer needs a different transport contract, not a stronger claim about PUB.
+- **The generated FMU is the only runtime interface.** An implementing
+  application loads a generated sender or receiver FMU and speaks the wire; this
+  repository ships no Python, C, or C++ runtime client. The Python package
+  exports the build contract only: generation, adapter emission, packaging, and
+  the CLI.
+- **Wire envelope owns the ZMQ topic; libzmq owns movement.** Modules decide what a message is and what guarantee is required; ZMQ decides how bytes move. Frame bytes are never interpreted in socket code, and no module may claim a delivery property libzmq does not provide. Best-effort fan-out and fan-in are the accepted defaults; the zmq backend executes the bind/connect arrangement from `mode`, and a lossless consumer needs a different transport contract, not a stronger claim about PUB.
 - **The generated artifact is the unit under test.** Assertions run against the
   emitted C++ source, the per-model CMake build, or the packed `.fmu`, not
   against an intermediate string the writer might not use.
@@ -134,6 +145,10 @@ result as an FMI 2.0 CoSimulation FMU. It is SysML-free.
 - Tests: `python -m pytest -m "not slow"`; the default CI gate. The `sysml`
   marker stays declared for suites that opt into it. Full suite:
   `python -m pytest`; `slow` is an orthogonal qualifier for long native runs.
+- Channel matrix: `python -m pytest tests/e2e/test_channel_matrix.py` builds a
+  sender and a receiver FMU from one interface and runs both channel modes; it
+  needs the native runtime built with ZeroMQ (`PYFMI_INTEROP_WITH_ZMQ=AUTO` or
+  `ON`).
 - Lint: `ruff check src tests`.
 - Breakdown checks: `python3 <pb> check --strict --root docs/breakdown` and
   `python3 <pb> node-size --strict --root docs/breakdown`, where `<pb>` is the

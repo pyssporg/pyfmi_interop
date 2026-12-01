@@ -36,6 +36,12 @@ set(
     CACHE FILEPATH
     "Path to the static pyfmi-interop transport library"
 )
+set(
+    PYFMI_INTEROP_ZMQ_LIBRARY
+    ""
+    CACHE FILEPATH
+    "Path to libzmq when the transport library carries the ZeroMQ backend"
+)
 
 if(NOT PYFMI_INTEROP_CMAKE_DIR)
     message(FATAL_ERROR "PYFMI_INTEROP_CMAKE_DIR is required")
@@ -141,6 +147,17 @@ else()
         "${PYFMI_INTEROP_TRANSPORT_LIBRARY}"
         "-Wl,--no-whole-archive"
         Threads::Threads
+    )
+endif()
+
+# The static transport archive may carry the ZeroMQ backend, whose symbols live
+# in libzmq.  build_model resolves it when the archive needs it; an archive
+# without ZeroMQ leaves this unset.
+if(PYFMI_INTEROP_ZMQ_LIBRARY)
+    target_link_libraries(
+        demo_model
+        PRIVATE
+        "${PYFMI_INTEROP_ZMQ_LIBRARY}"
     )
 endif()
 

@@ -14,7 +14,7 @@ separate composition layer (`pyfmi_sysml`) in another repository.
 
 | Module | Responsibility |
 | --- | --- |
-| `src/pyfmi_interop/core/spec.py` | `ModelSpec` (the public interface contract) and `BuildConfig` (serialization, role, prefix). |
+| `src/pyfmi_interop/core/spec.py` | `ModelSpec` (the public interface contract) and `BuildConfig` (serialization, role, prefix, mode). |
 | `src/pyfmi_interop/core/ir.py` | `ModelDefinition`, `Signal`, `RateGroup`, value-reference assignment, canonical JSON. |
 | `src/pyfmi_interop/core/timing.py` | Rate and deadline validation, step alignment, schedule construction. |
 | `src/pyfmi_interop/core/codegen/` | Emits the C++ source tree and the per-model `CMakeLists.txt`. |
@@ -26,7 +26,7 @@ separate composition layer (`pyfmi_sysml`) in another repository.
 
 `core/` imports no SysML package. The old import paths (`pyfmi_interop.ir`,
 `.wire`, `.serialization`, `.codegen`, `.builder`, `.packaging`, `.schema`,
-`.native`, `.roles`, `.timing`) remain as re-export-only compatibility facades.
+`.native`, `.roles`, `.timing`) remain as deprecated re-export-only facades.
 
 SysML is parsed exactly once, outside this repository: `pyfmi_sysml.parse`
 loads the architecture, reduces it once, and returns the specification and the
@@ -127,7 +127,7 @@ ModelDefinition IR ─► serializer ─► framing ─► transport
   registered by name and resolved when the adapter runs. This is the deployment
   boundary: endpoints are instance parameters supplied by the SSV parameter
   set, never SSD/SSP content, so an SSP stays portable. Configuration comes
-  only from build-time metadata (role, serialization, model-id topic) and the
+  only from build-time metadata (role, mode, serialization, model-id topic) and the
   FMU parameter interface; the process environment is never read, and a missing
   `transport` for a non-`none` role fails initialization rather than falling
   back to loopback.
@@ -193,7 +193,7 @@ never SSD/SSP content, so a packaged SSP stays portable. A missing or empty
 `transport` value for a non-`none` role is an error at
 `fmi2ExitInitializationMode`, never a loopback default.
 
-### Wire envelope and ZMQ ownership
+### Channel plane above transport
 
 The wire envelope is the single authority for the ZMQ topic: the 8-byte model
 id comes from the frame header (`wire.frame_model_id`), not a module-side copy.
@@ -202,6 +202,14 @@ bytes move. Frame bytes are never interpreted in socket code, and no module may
 claim a delivery property libzmq does not provide. Best-effort fan-out is the
 accepted default; a lossless consumer needs a different transport contract, not
 a stronger claim about PUB.
+
+The channel plane sits above transport. `role`, `mode`, and `topic` are channel
+metadata baked into the artifact by `BuildConfig`; they never enter the payload
+or `wire.json`. `fan-out` (the default) has the sender PUB-bind and the receiver
+SUB-connect; `fan-in` has the sender PUB-connect and the receiver XSUB-bind,
+resending the subscription on connect because a bound `SUB` receives nothing.
+The runtime interface is the generated FMU and its parameters, not a language
+client, and the transport backend only moves bytes. Both modes stay best-effort.
 
 ## Generated versus runtime boundary
 

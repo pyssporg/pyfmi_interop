@@ -9,20 +9,27 @@ status: current
 
 # Release
 
-A release is a platform wheel built after the native runtime, tagged only after
-the test matrix is green.
+## Purpose
 
-- **Version:** single-sourced from `pyfmi_interop.__version__` and read by
-  setuptools through `dynamic = ["version"]`.
-- **Preconditions:** `main` is green on 3.11 and 3.12 and the checkout is clean.
-- **Native first:** `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release`
-  then `cmake --build build`.
-- **Artifacts:** `python -m build --wheel --sdist`; the wheel tag is
-  `py3-none-<platform>`.
-- **Metadata guard:** exactly one wheel and one sdist, no `0.0.0`, the wheel
-  contains `_runtime/libpyfmi_interop_runtime.a`,
-  `_runtime/libpyfmi_interop_transport.a`, the public headers under
-  `_runtime/include/`, and `_runtime/cmake/wire.cmake`.
-- **Tag guard:** a `v<version>` tag must equal the imported `__version__`.
-- **Publish:** upload `dist/` and attach it to the GitHub release with
-  `fail_on_unmatched_files: true`.
+The release manager cutting a platform wheel uses this node to follow the order from native build to publish and to know the tag and metadata checks; without it, a wheel ships missing archives or a mismatched tag.
+
+---
+
+A release is a platform wheel built after the native runtime, tagged only after
+the test matrix is green:
+
+native build -> wheel and sdist -> metadata guard -> tag guard -> publish
+
+The version is single-sourced from `pyfmi_interop.__version__` and read by
+setuptools through `dynamic = ["version"]`; the preconditions are a green `main`
+on 3.11 and 3.12 and a clean checkout. The native build is
+`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` then
+`cmake --build build`, and the artifacts come from
+`python -m build --wheel --sdist` with wheel tag `py3-none-<platform>`. The
+metadata guard requires exactly one wheel and one sdist, no `0.0.0`, and the
+wheel contains `_runtime/libpyfmi_interop_runtime.a`,
+`_runtime/libpyfmi_interop_transport.a`, the public headers under
+`_runtime/include/`, and `_runtime/cmake/wire.cmake`. The tag guard requires a
+`v<version>` tag equal to the imported `__version__`; publish uploads `dist/`
+and attaches it to the GitHub release with `fail_on_unmatched_files: true`. The
+current release is 0.7.0 (`src/pyfmi_interop/__init__.py:42`, `CHANGELOG.md`).

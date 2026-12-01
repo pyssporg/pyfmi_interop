@@ -1,9 +1,10 @@
 # pyfmi_interop
 
 `pyfmi_interop` owns bytes only: it takes a model interface and puts it on one
-versioned wire format, with a Python end and a C++ end. The canonical payload is
-protobuf; the framing around it — length, CRC32, and format version — is this
-repository's own contract. The project does not interpret the model it carries.
+versioned wire format, with the generated FMU as its only runtime interface. The
+canonical payload is protobuf; the framing around it — length, CRC32, and format
+version — is this repository's own contract. The project does not interpret the
+model it carries.
 
 ## Architecture
 
@@ -33,10 +34,13 @@ sits at the package root. `core/serialization/` is the payload seam: `protobuf` 
 `packed` (deterministic little-endian, dependency-free), and `opaque` (caller
 bytes). The old module paths remain as re-export-only compatibility facades.
 SysML ingestion and the parse-once adapter flow live in `pyfmi_sysml`. The C++
-layer in `src/runtime/` owns the
-`ModelRuntime` interface, the fixed-step realtime scheduler, the wire codec,
-and the types it shares with the Python end; `src/transport/` holds the UDP,
-TCP, Unix datagram, and ZeroMQ backends.
+layer in `src/runtime/` owns the `ModelRuntime` interface, the fixed-step
+realtime scheduler, the wire codec, and the types it shares with the Python
+build path; `src/transport/` holds the UDP, TCP, Unix datagram, and ZeroMQ
+backends. Python is build-time only: the runtime interface is the generated FMU
+and its parameters. `BuildConfig` carries the generation choices, including the
+channel `mode` (`fan-out` default, or `fan-in`), which is baked into each
+artifact.
 
 Each artifact owns one FMI facade: the core emits the interop facade, and the
 adapter takes its FMI interface, headers, and model description from
@@ -116,7 +120,7 @@ options and consumes IR JSON only.
 Deployment parameters are initialization configuration: `InteropDeployment`
 members are FMI `causality="parameter"`, `variability="fixed"`, and never wire
 fields; the write window is stated once in the byte-transport contract
-(`docs/breakdown/01-product/adapter-contract.md`). Runtime behaviour belongs in
+(`docs/breakdown/01-product/byte-transport-contract.md`). Runtime behaviour belongs in
 `in` ports (FMI `causality="input"`), not parameters.
 
 ## Wire format
@@ -128,8 +132,9 @@ fields; the write window is stated once in the byte-transport contract
 - **Framing (v2):** every message has a 56-byte header, CRC32 checks, and an
   explicit `payload_format` tag (`0` opaque, `1` protobuf, `2` packed).
   Framing is the only layer this repository defines beyond the payload.
-- **Ends:** a Python end and a C++ end share one set of conformance byte
-  vectors, and both must reproduce them.
+- **Ends:** the Python codec is the conformance oracle and the C++ runtime the
+  runtime end; both reproduce one set of conformance byte vectors, and the FMU
+  is the only runtime interface.
 - **Non-goals:** protocol bindings, radio or medium models, time management,
   mission coordination, the federation-endpoint role, and an adapter catalogue.
 

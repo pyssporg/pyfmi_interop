@@ -9,33 +9,31 @@ status: current
 
 # Test strategy
 
+## Purpose
+
+The maintainer choosing a level for a new check uses this node to know which fault class each marker owns; without it, a generated artifact is validated at the wrong level.
+
+---
+
 Tests are organized by the artifact they can break, not by module; each level
 owns a distinct fault class. `tests/core/` exercises the SysML-free core, and
 `tests/test_cli.py` plus the shared `tests/conftest.py` cover the command
-surface. SysML ingestion, export selection, and the parse-once adapter flow are
-tested in `pyfmi_sysml`; this repository imports no SysML package and carries no
-test dependency on `pyfmi-sysml`.
+surface. SysML ingestion lives in `pyfmi_sysml`; this repository imports no
+SysML package and carries no test dependency on `pyfmi-sysml`.
 
-- **static:** layering, the single wire contract, and fixture or provenance
-  rules that hold without executing the package.
-- **unit:** one object's behaviour, no artifact written; the IR validation and
-  timing rules are asserted directly.
-- **component:** a generated C++ source or FMI XML is the unit under test,
-  compared against a reviewed golden.
-- **contract:** two directions must agree: IR JSON round-trip, and the
-  generated model ABI against the runtime headers.
-- **system:** the CLI and the native build end to end, from IR input to a
-  packaged `.fmu`.
-- **cpp:** requires a C++17 toolchain and CMake; builds the runtime and a
-  generated model.
-- **sysml:** declared but unused here; it stays reserved for suites that opt
-  into SysML ingestion.
-- **slow:** an orthogonal qualifier for long native runs.
+| Marker | Fault class | Artifact under test |
+|---|---|---|
+| static | layering, the single wire contract, and fixture or provenance rules that hold without execution | the package tree |
+| unit | one object's behaviour, with no artifact written | the IR validation and timing rules |
+| component | drift from a reviewed golden | a generated C++ source or FMI XML |
+| contract | two directions disagreeing | the IR JSON round-trip and the generated model ABI against the runtime headers |
+| system | end-to-end breakage | the CLI and the native build, from IR input to a packaged `.fmu` |
+| cpp | a toolchain-dependent native breakage | the runtime and a generated model under C++17 and CMake |
+| sysml | SysML ingestion, declared but unused here | reserved for suites that opt in |
+| slow | long native runs, an orthogonal qualifier | the same system and cpp artifacts |
 
 The `sysml` marker stays declared in `pyproject.toml`. Default gate:
-`python -m pytest -m "not sysml"` plus `ctest` after the native build, on
-Python 3.11 and 3.12; the full suite is `python -m pytest`. The single-parse
-rule is pinned by the moved `pyfmi_sysml` tests: `parse` calls `to_reduction`
-once and produces one `ParsedModel`, and `generate_adapter` rejects anything
-else instead of reloading the source or re-resolving the export unit.
+`python -m pytest -m "not slow"` plus `ctest` after the native build, on
+Python 3.11 and 3.12; the full suite is `python -m pytest`. The artifact
+interop matrix (`TEST-002`) runs at system level in the default gate.
 Goldens are compared, never regenerated in CI.

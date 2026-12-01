@@ -174,9 +174,7 @@ class ProtobufSerialization(Serialization):
             ),
         }
 
-    def generate_codec(
-        self, model: ModelDefinition, out: str | Path, role: str
-    ) -> list[Path]:
+    def generate_codec(self, model: ModelDefinition, out: str | Path) -> list[Path]:
         files = {
             "model_wire.cpp": _render_model_wire(model),
             "wire_conformance.cpp": _render_wire_conformance(model),

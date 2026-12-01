@@ -30,6 +30,7 @@ from .attributes import (
     data_type_from_name,
     direction_from_causality,
 )
+from .channel import validate_mode
 from .ir import DataType, Direction, ModelDefinition, Signal
 from .roles import resolve_role
 from .serialization import get as get_serialization
@@ -143,6 +144,7 @@ class AdapterModel:
     signals: tuple[AdapterSignal, ...]
     role: str
     serialization: str
+    mode: str
     #: Wire-plane IR; ``wire_model.guid`` is the same published GUID as ``guid``.
     wire_model: ModelDefinition
     fmi_variables: tuple[AdapterSignal, ...]
@@ -168,6 +170,7 @@ def adapter_from_reduction(
     serialization: str = "protobuf",
     role: str | None = None,
     prefix: str | None = None,
+    mode: str = "fan-out",
 ) -> AdapterModel:
     """Join a parser-free ``pyfmi_interfaces`` reduction with ``model``.
 
@@ -177,6 +180,7 @@ def adapter_from_reduction(
     """
 
     helpers = require_fmi_layer()
+    mode = validate_mode(mode)
     selected = select_component(reduction, component or model.interface)
     identity = reduction.identity
     package = prefix or reduction.package
@@ -256,6 +260,7 @@ def adapter_from_reduction(
         interface=selected.name,
         role=None,
         serialization=serialization,
+        mode=mode,
         realtime=False,
     )
     wire_model.validate()
@@ -272,6 +277,7 @@ def adapter_from_reduction(
         signals=ordered,
         role=resolved_role,
         serialization=get_serialization(serialization).name,
+        mode=mode,
         wire_model=wire_model,
         fmi_variables=tuple(
             item for item in ordered if item.direction is not Direction.OUTPUT

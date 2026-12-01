@@ -1,4 +1,6 @@
-"""Compatibility facade for :mod:`pyfmi_interop.core.roles`."""
+"""Deprecated compatibility facade for :mod:`pyfmi_interop.core.roles`;
+import from :mod:`pyfmi_interop.core` instead.
+"""
 
 from __future__ import annotations
 

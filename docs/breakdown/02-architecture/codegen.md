@@ -9,26 +9,23 @@ status: current
 
 # Code generation
 
-`core/codegen/` turns one `ModelSpec` (or an internal `ModelDefinition`) into a
-small C++17 project and one per-model `CMakeLists.txt`.
+## Purpose
 
-- **Entry point:** `generate_model(model, out_dir, config)` in
-  `core/codegen/__init__.py`; `config` is a `BuildConfig` or `None`. There is no
-  `fmi_layer` argument: the SysML boundary chooses the facade.
-- **Signals:** typed members, value-reference accessors, initial values, and
-  parameter propagation into the model state.
-- **Hooks:** publish and consume carry the step frame; `user_step` is the only
-  place the model's equations belong.
-- **Factory:** the generated unit defines `pyfmi_interop_create_model` and
-  its destroy function.
-- **Files:** `model_runtime.hpp`, `model_runtime.cpp`, `model_impl.hpp`,
-  `bindings.cpp`, a canonical `model.json`, and `CMakeLists.txt`.
-- **Runtime link:** the per-model CMake target compiles the two translation
-  units and links the static runtime, which carries the checked-in interop FMI
-  facade (`src/runtime/src/fmi2_cs_api.cpp`), and its public headers.
-- **Determinism:** emission order follows the IR's canonical order; equal input
-  produces byte-identical sources.
-- **Boundary:** everything is build output except `model_impl.hpp`, the
-  designated `user_step` hook; change the IR or a template and regenerate.
-- **No model content:** the generator emits the interface and the empty hook; it
-  does not synthesize equations or a solver.
+The generator maintainer adding a C++ emission needs one file-role map; without it, a new hook edits the wrong template.
+
+---
+
+`core/codegen/` turns one `ModelSpec` or an internal `ModelDefinition` into a small C++17 project and one per-model `CMakeLists.txt`.
+
+| File | Role |
+| --- | --- |
+| `core/codegen/__init__.py` | It exposes `generate_model(model, out_dir, config)`, where `config` is a `BuildConfig` or `None` and there is no `fmi_layer` argument. |
+| `core/codegen/cpp.py` | It renders the sources, the hook, `model.json`, and the CMake file in the IR's canonical order. |
+| `model_runtime.hpp` | It declares the typed signal members, value-reference accessors, runtime overrides, and codec hooks. |
+| `model_runtime.cpp` | It implements signal descriptors, reset, the `step` that calls `user_step`, value access, and codec metadata. |
+| `model_impl.hpp` | It holds the write-if-absent `user_step` hook and is the only editable build output. |
+| `bindings.cpp` | It publishes FMI inputs outward and consumes FMI outputs inward, with parameters excluded from the frame. |
+| `CMakeLists.txt` | It compiles the two translation units and links the static runtime, its public headers, and the selected transport. |
+| `model.json` | It is the build manifest carrying the IR fingerprint. |
+
+Equal IR and equal inputs produce byte-identical sources. The generator emits the interface and an empty hook; it does not synthesize equations or a solver, so change the IR or a template and regenerate.

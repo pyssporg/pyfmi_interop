@@ -28,3 +28,6 @@ compile_commands.json
 *.dll
 
 vcpkg_installed/
+
+
+tmp/

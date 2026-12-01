@@ -13,4 +13,5 @@ summary: The layer map, the single IR, and the code generator that turns it into
 - **INFO-003** [Specification and execution IR](ir.md) — ModelSpec is the public interface contract, BuildConfig the generation choices, and ModelDefinition the internal IR every generator reads.
 - **INFO-004** [Code generation](codegen.md) — core/codegen emits a C++17 source tree and one CMakeLists.txt per model, with typed signals, publish/consume hooks, user_step, and the factory.
 - **INFO-011** [Attribute semantics](attribute-semantics.md) — The composition layer extracts plain attribute values and interop owns every timing, type, identity and capacity decision.
+- **INFO-012** [Data, channel, and transport planes](data-channel-and-transport-planes.md) — Serialization, channel mode, and byte transport are three planes with disjoint ownership and no cross-plane leaks.
 <!-- pb:index:end -->

@@ -1,15 +1,15 @@
-"""Realtime FMI generation, build and packaging for the wire contract.
+"""Build-path API for the realtime model, the adapter model, and the FMU.
 
-The public surface is the IR (:mod:`pyfmi_interop.ir`), the wire envelope
-(:mod:`pyfmi_interop.wire`), the schema emitter
-(:mod:`pyfmi_interop.schema`), the C++ generator
-(:mod:`pyfmi_interop.codegen`), the native build driver
-(:mod:`pyfmi_interop.builder`), the FMU packager
-(:mod:`pyfmi_interop.packaging`), and the ``pyfmi-interop`` CLI.
+The public surface is the build path: ``ModelSpec``/``BuildConfig`` in,
+generated sources and a packaged FMU out. The runtime interface is the
+generated FMU and its parameter interface (``transport``, ``bind_address``,
+``peer_address``); this package is not imported by a runtime endpoint. Python
+remains the generator, the adapter emitter, the packager, and the CLI.
 
 The package is independent of any source dialect: it takes IR JSON or a
 ``ModelSpec``. Source-format ingestion lives in a separate composition layer.
-``timing`` is imported lazily.
+The old module paths remain as deprecated compatibility facades, and ``timing``
+is imported lazily.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-from . import builder, codegen, ir, native, packaging, roles, schema, serialization, wire
 from .builder import build_model
 from .codegen import generate_model
 from .core import BuildConfig, Compilation, ModelSpec, compile_model
@@ -38,119 +37,49 @@ from .ir import (
 )
 from .packaging import package_fmu
 from .roles import derive_role, resolve_role
-from .schema import (
-    build_schema,
-    render_proto,
-    render_wire_json,
-    schema_entries,
-    write_schema,
-)
-from .wire import (
-    HEADER_SIZE,
-    WIRE_VERSION,
-    ChecksumError,
-    DecodedFrame,
-    FieldRangeError,
-    Header,
-    HeaderChecksumError,
-    InvalidFlags,
-    InvalidHeaderSize,
-    InvalidMagic,
-    InvalidReserved,
-    LengthOverflow,
-    NonZeroFlags,
-    NonZeroReserved,
-    PayloadChecksumError,
-    PayloadFormat,
-    TrailingBytes,
-    TruncatedFrame,
-    UnsupportedPayloadFormat,
-    UnsupportedWireVersion,
-    WireError,
-    decode,
-    encode,
-    model_id,
-)
+from .schema import build_schema, schema_entries, write_schema
 
 __version__ = "0.7.0"
 
 _LAZY_MODULES = {
     "timing": ".timing",
-    "zmq_reference": ".zmq_reference",
 }
 
 __all__ = [
     "BuildConfig",
-    "ChecksumError",
     "Compilation",
     "DataType",
-    "DecodedFrame",
     "Direction",
-    "FieldRangeError",
-    "HEADER_SIZE",
-    "Header",
-    "HeaderChecksumError",
-    "InvalidFlags",
-    "InvalidHeaderSize",
-    "InvalidMagic",
-    "InvalidReserved",
-    "LengthOverflow",
-    "NonZeroFlags",
-    "NonZeroReserved",
     "ModelDefinition",
     "ModelSpec",
-    "PayloadChecksumError",
-    "PayloadFormat",
     "ProjectionError",
     "RateGroup",
     "Signal",
-    "TrailingBytes",
-    "TruncatedFrame",
-    "UnsupportedPayloadFormat",
-    "UnsupportedWireVersion",
-    "WIRE_VERSION",
-    "WireError",
     "__version__",
     "assign_value_references",
     "build_model",
     "build_schema",
-    "builder",
-    "codegen",
     "compile_model",
-    "decode",
     "derive_role",
     "deterministic_guid",
-    "encode",
     "encode_string",
     "fingerprint",
     "generate_model",
-    "ir",
     "model_from_dict",
-    "model_id",
     "model_to_dict",
-    "native",
     "package_fmu",
-    "packaging",
-    "render_proto",
-    "render_wire_json",
     "resolve_role",
-    "roles",
-    "schema",
     "schema_entries",
-    "serialization",
-    "timing",
-    "wire",
     "write_model_json",
     "write_schema",
-    "zmq_reference",
 ]
 
 
 def __getattr__(name: str) -> Any:
     module = _LAZY_MODULES.get(name)
-    if module is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    return importlib.import_module(module, __name__)
+    if module is not None:
+        return importlib.import_module(module, __name__)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

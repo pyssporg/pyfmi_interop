@@ -8,7 +8,9 @@ a build failure is diagnosable from the CLI.
 
 from __future__ import annotations
 
+import glob
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -139,6 +141,7 @@ def build_model(
     runtime_include: str | Path | None = None,
     transport_library: str | Path | None = None,
     transport_include: str | Path | None = None,
+    zmq_library: str | Path | None = None,
     cmake_args: Iterable[str] = (),
 ) -> Path:
     """Configure and build ``model_dir``; return the built shared library.
@@ -180,20 +183,85 @@ def build_model(
         ]
     )
     if _model_role(source) != "none":
+        archive = resolve_transport_library(transport_library)
         configure.extend(
             [
                 f"-DPYFMI_INTEROP_TRANSPORT_INCLUDE_DIR="
                 f"{resolve_transport_include(transport_include)}",
-                f"-DPYFMI_INTEROP_TRANSPORT_LIBRARY="
-                f"{resolve_transport_library(transport_library)}",
+                f"-DPYFMI_INTEROP_TRANSPORT_LIBRARY={archive}",
             ]
         )
+        # A ZeroMQ-enabled transport archive leaves zmq_* undefined for the
+        # model link; resolve libzmq once, here, instead of per generated tree.
+        if _archive_needs_zmq(archive):
+            configure.append(
+                f"-DPYFMI_INTEROP_ZMQ_LIBRARY={_resolve_zmq_library(zmq_library)}"
+            )
     configure.extend(str(argument) for argument in cmake_args)
 
     _run(configure, "CMake configuration")
     _run([cmake, "--build", str(destination), "-j"], "CMake build")
 
     return _locate_library(destination, source)
+
+
+def _archive_needs_zmq(archive: Path) -> bool:
+    """Whether the static transport archive references the ZeroMQ C API."""
+
+    nm = shutil.which("nm")
+    if nm is None:
+        return False
+    completed = subprocess.run(
+        [nm, "-u", str(archive)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    return completed.returncode == 0 and "zmq_" in completed.stdout
+
+
+def _resolve_zmq_library(explicit: str | Path | None) -> Path:
+    """Locate a linkable libzmq for a ZeroMQ-enabled transport archive."""
+
+    if explicit is not None:
+        candidate = Path(explicit)
+        if not candidate.is_file():
+            raise FileNotFoundError(f"zmq library does not exist: {candidate}")
+        return candidate
+
+    from_environment = os.environ.get("ZMQ_LIBRARY")
+    if from_environment and Path(from_environment).is_file():
+        return Path(from_environment)
+
+    hints: list[Path] = []
+    root = os.environ.get("ZMQ_ROOT")
+    if root:
+        for subdirectory in ("lib", "usr/lib"):
+            base = Path(root) / subdirectory
+            hints.append(base)
+            hints.extend(sorted(base.glob("*-linux-gnu")))
+    for directory in hints:
+        for name in ("libzmq.so", "libzmq.so.5", "libzmq.dylib", "zmq.dll"):
+            candidate = directory / name
+            if candidate.is_file():
+                return candidate
+
+    patterns = (
+        "/usr/lib/*/libzmq.so*",
+        "/usr/lib/libzmq.so*",
+        "/usr/local/lib/libzmq.so*",
+        "/opt/homebrew/lib/libzmq*",
+    )
+    for pattern in patterns:
+        for match in sorted(glob.glob(pattern)):
+            candidate = Path(match)
+            if candidate.is_file():
+                return candidate
+    raise RuntimeError(
+        "the transport archive references libzmq but no libzmq was found; "
+        "set ZMQ_LIBRARY to a linkable libzmq path or ZMQ_ROOT to its prefix"
+    )
 
 
 def _locate_library(build_dir: Path, model_dir: Path) -> Path:

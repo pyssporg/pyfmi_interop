@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `BuildConfig.mode` selects the channel arrangement baked into each artifact:
+  `fan-out` (default) or `fan-in`. The `zmq` URI carries `mode=fan-out|fan-in`
+  alongside `role` and `topic`.
+
+### Changed
+
+- The C++ `zmq` backend implements `fan-in`: the sender PUB-connects and the
+  receiver XSUB-binds and resends its subscription on connect. Both modes stay
+  best-effort.
+- `wire.json` no longer carries `role`; role, mode, and topic are channel
+  metadata, not wire fields.
+
+### Removed
+
+- The Python runtime client (`pyfmi_interop.transport`, `zmq_reference`) is
+  gone. The runtime interface is the generated FMU and its parameters, Python
+  is build-time only, and the top-level exports shrink to the build contract.
+
 ## [0.7.0] - 2026-11-24
 
 ### Changed (breaking)

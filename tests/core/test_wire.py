@@ -94,21 +94,23 @@ def _with_header(frame: bytes, **changes: object) -> bytes:
     )
 
 
-def test_public_api_is_exported_from_the_package_root() -> None:
+def test_package_root_exposes_the_build_contract_not_the_codec() -> None:
     import pyfmi_interop
 
     for name in (
-        "HEADER_SIZE",
-        "WIRE_VERSION",
-        "Header",
-        "DecodedFrame",
-        "PayloadFormat",
-        "WireError",
-        "NonZeroFlags",
-        "NonZeroReserved",
-        "UnsupportedPayloadFormat",
+        "ModelSpec",
+        "BuildConfig",
+        "compile_model",
+        "generate_model",
+        "build_model",
+        "package_fmu",
     ):
         assert hasattr(pyfmi_interop, name)
+    # The wire codec is test support, reachable through its deprecated facade,
+    # not re-exported from the package root.
+    for name in ("HEADER_SIZE", "WIRE_VERSION", "Header", "encode", "decode"):
+        assert not hasattr(pyfmi_interop, name)
+    assert wire.HEADER_SIZE == 56
 
 
 def test_header_size_and_version_are_frozen() -> None:

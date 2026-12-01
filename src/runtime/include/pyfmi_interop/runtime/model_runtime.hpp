@@ -69,6 +69,11 @@ struct SignalDescriptor {
 // generated model reports its role through wire_codec().
 enum class TransportRole { None, Sender, Receiver, Adapter };
 
+// Which end owns the bind side of one channel.  FanOut is the historical
+// publisher-binds arrangement; FanIn makes the receiver bind so many senders can
+// connect.  It is a build choice baked into the generated model.
+enum class ChannelMode { FanOut, FanIn };
+
 // Optional interface implemented by a generated model that can encode and
 // decode its own payload.  The FMI facade only frames bytes; it never knows
 // the protobuf schema.  A model without a codec keeps the no-transport path.
@@ -78,6 +83,10 @@ public:
 
     virtual TransportRole transport_role() const = 0;
 
+    // Channel ownership baked into the generated model.  The default keeps
+    // out-of-tree codecs compiling and preserves the historical fan-out path.
+    virtual ChannelMode channel_mode() const noexcept { return ChannelMode::FanOut; }
+
     // Serializer this model emits and expects on receive.  It is written into
     // the envelope's payload_format field and compared before decoding.
     virtual wire::PayloadFormat payload_format() const = 0;
@@ -85,8 +94,8 @@ public:
     // Interface identity from wire::model_id(); false means "not available".
     virtual bool wire_model_id(std::array<std::uint8_t, wire::kModelIdSize>& out) const = 0;
 
-    // Serialize the model's output values and apply a received payload to its
-    // input values.  Both may allocate and may be called from the step loop.
+    // Serialize the model's wire signal values and apply a received payload to
+    // those members.  Both may allocate and may be called from the step loop.
     virtual bool encode_wire_payload(std::string& payload, std::string& error) const = 0;
     virtual bool decode_wire_payload(std::string_view payload, std::string& error) = 0;
 };

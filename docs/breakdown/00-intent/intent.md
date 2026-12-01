@@ -2,57 +2,29 @@
 id: INFO-001
 type: info
 title: Intent
-summary: pyfmi_interop emits a realtime model, an adapter model, and an FMU from an interface specification, owning serialization and transport seams but not SysML ingestion or model semantics.
-date: 2026-11-22
+summary: pyfmi_interop emits a realtime model, an adapter model, and an FMU from an interface specification, owning the data, channel, and transport planes but not SysML ingestion or model semantics.
+date: 2026-12-01
 status: current
 ---
 
 # Intent
 
-`pyfmi_interop` takes an interface specification of an FMU and turns it into a
-realtime model, an adapter model, and an FMI 2.0 CoSimulation FMU. It is
-SysML-free: the specification is IR JSON or a `ModelSpec`, and SysML ingestion
-lives in the `pyfmi_sysml` composition layer.
+## Purpose
 
-- **The job:** take the interface specification — names, types, value
-  references, directions, and, for the realtime model, step metadata — and emit
-  the generated sources, the model description, and the FMU; no value meaning leaves the endpoint.
-- **Two generated roles:** the same interface yields the realtime model and an
-  adapter model that moves values on and off the byte transport. The adapter
-  has no equations and no `user_step`.
-- **Causality sets the direction:** an FMI `input` is published to the wire, an
-  FMI `output` is consumed from it, and a `parameter` is never published.
-- **One message per interface:** its fields are every input and output signal
-  field of every port, numbered `1..n` in canonical signal-name order; parameters
-  carry no wire field. FMI value references stay a separate namespace owned by the
-  generated interface, so adding a parameter never renumbers the wire.
-- **One interface model:** the FMI interface model and its emitters live in
-  `pyfmi_interfaces`; the interop generator and the adapter consume that model
-  rather than re-deriving declarations.
-- **Two ends:** a Python end and a C++ end meet at the byte layer and are
-  tested against the same conformance vectors, so the format has one reading.
-- **One FMI facade per artifact:** the core emits its own facade for the realtime
-  model, and the adapter takes its C interface, headers, and model description
-  from the shared FMI interface model and emitters in `pyfmi_interfaces`. Both
-  export the same `fmi2*` ABI and never share a binary; this repository owns the wire plane.
-- **Two registered seams:** serialization selects one schema authority per backend
-  — protobuf canonical, `packed` second — while transports select loopback, UDP,
-  TCP, Unix datagrams, or ZeroMQ by name at runtime; wire framing stays single-authority and versioned.
-- **Deployment is a parameter interface:** transport configuration comes only
-  from build-time metadata (role, serialization, model-id topic, generated
-  parameter lookup) and the FMU parameter interface (`transport`,
-  `bind_address`, `peer_address`); the environment is never read. The SSV
-  parameter set supplies runtime values, and a missing `transport` for a
-  non-`none` role fails initialization, never loopback. Endpoints stay out of SSD/SSP.
-- **SysML is composed outside:** `pyfmi_sysml` loads through `pycps_sysml`, reduces
-  once to the parser-free `Reduction`, maps it to `ModelSpec`, and calls generation;
-  vocabulary lives in `pyssp_sysml_definitions`. `pyfmi_interop` declares no
-  `[sysml]` extra, no `--sysml` flag, and no upstream parser dependency.
-- **No semantics:** the repository does not step, schedule, or judge models, and
-  does not translate between protocols. A model interface in equals the same out.
-- **Non-goals:** RPR, DIS, HLA/RTI, DCP, ED-247, and ROS 2 vocabularies and their
-  translation; radio or medium models; time management; mission coordination; the
-  federation-endpoint role; and a catalogue of protocol adapters. Each is a separate repository.
+The contributor and integrator use this node to decide what the project commits to and refuses; without it, scope drift and missing boundaries pass as acceptable.
 
-The artifact crosses the boundary: the generators, the protobuf schema and its
-Python and C++ bindings, the framing code, and the transport backends.
+---
+
+`pyfmi_interop` turns IR JSON or a `ModelSpec` into a realtime model, an adapter model, and an FMI 2.0 CoSimulation FMU, emitting sources, model description, and the FMU; no value meaning leaves the endpoint, with SysML ingestion in `pyfmi_sysml`.
+
+- One interface yields the realtime model and an adapter carrying values along the wire, neither with equations or `user_step`.
+- Causality sets direction: an `input` is published, an `output` is consumed, a `parameter` is never published; one message serves all inputs and outputs, with parameters off the wire and value references separate so a parameter never renumbers the wire.
+- The `pyfmi_interfaces` model is consumed, not re-derived; each artifact owns one `fmi2*` facade, and they never share a binary.
+- An application loads a sender or receiver FMU and speaks the wire; no per-language client stays in parity; Python is the build path and conformance oracle, not an endpoint.
+- Data owns payload and field numbering, channel owns direction, bind, and topic, and transport owns endpoints and bytes; only serialization and transport are runtime-selected, channel mode is a build choice, and framing stays single-authority and versioned.
+- Deployment is a parameter interface: transport settings come only from build-time metadata and parameters, never the environment; a missing transport for a non-`none` role fails initialization, never loopback; endpoints stay out of SSD/SSP and the SSV supplies values.
+- SysML is composed outside: `pyfmi_sysml` reduces once and generates with `pyssp_sysml_definitions`; this repository declares no SysML extra, flag, or parser dependency.
+- It never steps, schedules, judges, or translates; an interface in equals the same out.
+- Non-goals: RPR, DIS, HLA/RTI, DCP, ED-247, ROS 2 vocabularies and translation; radio/medium models; time management; mission coordination; the federation-endpoint role; a protocol-adapter catalogue, each separate repository.
+
+Artifact ships generators, protobuf schema and bindings, framing, and transport backends.

@@ -21,6 +21,7 @@ using pyfmi_interop::Direction;
 using pyfmi_interop::ModelRuntime;
 using pyfmi_interop::Transport;
 using pyfmi_interop::ByteSpan;
+using pyfmi_interop::ChannelMode;
 using pyfmi_interop::TransportError;
 using pyfmi_interop::TransportRole;
 using pyfmi_interop::Value;
@@ -34,6 +35,7 @@ struct InstanceState {
     std::unique_ptr<Transport> transport;
     WireModelCodec* codec = nullptr;
     TransportRole role = TransportRole::None;
+    ChannelMode mode = ChannelMode::FanOut;
     std::array<std::uint8_t, wire::kModelIdSize> model_id{};
     std::uint32_t instance_id = 0;
     std::uint64_t sequence = 0;
@@ -107,18 +109,25 @@ constexpr char kTransportError[] =
 // `peer_address`, `queue_depth`, and `deadline_s` are the recognised keys.
 // Build-time metadata (role and model-id topic) is baked into this resolver.
 std::string resolve_transport_uri(
-    const ModelRuntime* model, TransportRole role,
+    const ModelRuntime* model, TransportRole role, ChannelMode mode,
     const std::array<std::uint8_t, wire::kModelIdSize>& model_id,
     std::string& error) {
     const std::string scheme = parameter_text(model, "transport");
     const std::string bind = parameter_text(model, "bind_address");
     const std::string peer = parameter_text(model, "peer_address");
+    const bool fan_in = mode == ChannelMode::FanIn;
 
     if (scheme.empty()) {
         error = kTransportError;
         return {};
     }
     if (scheme == "loopback") {
+        if (fan_in) {
+            error =
+                "channel mode 'fan-in' requires transport 'zmq'; "
+                "transport 'loopback' cannot carry it";
+            return {};
+        }
         return "loopback";
     }
     if (scheme != "udp" && scheme != "tcp" && scheme != "unix" &&
@@ -126,6 +135,11 @@ std::string resolve_transport_uri(
         error = "parameter 'transport' value '" + scheme +
                 "' is not accepted; accepted values: loopback, udp, tcp, "
                 "unix, zmq";
+        return {};
+    }
+    if (fan_in && scheme != "zmq") {
+        error = "channel mode 'fan-in' requires transport 'zmq'; transport '" +
+                scheme + "' cannot carry it";
         return {};
     }
     if (scheme == "zmq") {
@@ -143,11 +157,23 @@ std::string resolve_transport_uri(
             case TransportRole::None:
                 break;
         }
-        if (bind.empty() && role != TransportRole::Receiver) {
+        // Fan-out keeps the publisher on the bind side; fan-in moves the bind
+        // side to the XSUB receiver so many publishers can connect.
+        const bool owns_bind =
+            fan_in ? role == TransportRole::Receiver ||
+                         role == TransportRole::Adapter
+                   : role == TransportRole::Sender ||
+                         role == TransportRole::Adapter;
+        const bool owns_peer =
+            fan_in ? role == TransportRole::Sender ||
+                         role == TransportRole::Adapter
+                   : role == TransportRole::Receiver ||
+                         role == TransportRole::Adapter;
+        if (owns_bind && bind.empty()) {
             error = "parameter 'bind_address' is required for transport 'zmq'";
             return {};
         }
-        if (peer.empty() && role != TransportRole::Sender) {
+        if (owns_peer && peer.empty()) {
             error = "parameter 'peer_address' is required for transport 'zmq'";
             return {};
         }
@@ -164,7 +190,8 @@ std::string resolve_transport_uri(
         if (!peer.empty()) {
             uri += "peer=" + peer + "&";
         }
-        uri += std::string("role=") + role_text + "&topic=" + topic;
+        uri += std::string("role=") + role_text + "&topic=" + topic +
+               "&mode=" + (fan_in ? "fan-in" : "fan-out");
         return uri;
     }
     if (bind.empty()) {
@@ -302,6 +329,7 @@ fmi2Component fmi2Instantiate(fmi2String instanceName, fmi2Type fmuType,
     instance->codec = model->wire_codec();
     if (instance->codec != nullptr) {
         instance->role = instance->codec->transport_role();
+        instance->mode = instance->codec->channel_mode();
     }
     if (instance->role != TransportRole::None &&
         !instance->codec->wire_model_id(instance->model_id)) {
@@ -375,7 +403,8 @@ fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
 
         std::string uri_error;
         const std::string uri = resolve_transport_uri(
-            instance->model, instance->role, instance->model_id, uri_error);
+            instance->model, instance->role, instance->mode,
+            instance->model_id, uri_error);
         if (uri.empty()) {
             return report_error(
                 instance, "fmi2ExitInitializationMode: " +

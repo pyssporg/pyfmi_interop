@@ -1,6 +1,6 @@
 ---
 title: Decision archive
-summary: Dated design decisions, stored in the archive and read with pb archive.
+summary: Dated design decisions in the archive; discover with pb archive list, browse docs/archive/README.md, read one with pb archive read.
 ---
 
 # Decision archive

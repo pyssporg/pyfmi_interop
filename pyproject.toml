@@ -40,7 +40,6 @@ dev = [
   "ruff>=0.6",
   "build",
 ]
-zmq = ["pyzmq>=25"]
 
 [project.scripts]
 pyfmi-interop = "pyfmi_interop.cli:main"

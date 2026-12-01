@@ -25,16 +25,24 @@ def test_guid_defaults_to_the_deterministic_name_derivative():
     assert _spec().guid == deterministic_guid("demo")
 
 
-def test_to_model_carries_role_and_serialization_from_the_config():
-    config = BuildConfig(serialization="packed", role="receiver")
+def test_to_model_carries_role_serialization_and_mode_from_the_config():
+    config = BuildConfig(serialization="packed", role="receiver", mode="fan-in")
 
     model = _spec().to_model(config)
 
     assert model.role == "receiver"
     assert model.serialization == "packed"
+    assert model.mode == "fan-in"
     assert model.guid == deterministic_guid("demo")
     assert model.name == "demo"
     assert model.step_size_s == 0.001
+
+
+def test_mode_defaults_to_fan_out_and_rejects_unknown_values():
+    assert BuildConfig().mode == "fan-out"
+    assert _spec().to_model().mode == "fan-out"
+    with pytest.raises(ValueError, match="unknown channel mode"):
+        BuildConfig(mode="broadcast")
 
 
 def test_empty_name_is_rejected_by_validation():

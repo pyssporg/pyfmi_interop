@@ -16,6 +16,7 @@
 
 namespace {
 
+using pyfmi_interop::ChannelMode;
 using pyfmi_interop::DataType;
 using pyfmi_interop::Direction;
 using pyfmi_interop::ModelRuntime;
@@ -44,8 +45,11 @@ int fail(const char* message) {
 
 bool g_no_model = false;
 TransportRole g_role = TransportRole::None;
+ChannelMode g_mode = ChannelMode::FanOut;
 
 void set_no_model(bool enabled) { g_no_model = enabled; }
+
+void set_mode(ChannelMode mode) { g_mode = mode; }
 
 void set_role(const char* role) {
     if (role == nullptr) {
@@ -190,6 +194,8 @@ public:
     WireModelCodec* wire_codec() noexcept override { return this; }
 
     TransportRole transport_role() const override { return g_role; }
+
+    ChannelMode channel_mode() const noexcept override { return g_mode; }
 
     const char* interop_parameter_string(const char* name,
                                          std::size_t* length) const override {
@@ -509,6 +515,33 @@ int main() {
         return fail("empty transport failure must log a clear message");
     }
     fmi2FreeInstance(component);
+
+    // Fan-in is a zmq-only channel mode; a non-zmq transport must be rejected
+    // at fmi2ExitInitializationMode, never silently treated as fan-out.
+    set_role("receiver");
+    set_mode(ChannelMode::FanIn);
+    g_last_log.clear();
+    component = fmi2Instantiate("fan-in-udp", fmi2CoSimulation, "guid",
+                                "file:///tmp", &callbacks, fmi2False, fmi2False);
+    if (component == nullptr) {
+        return fail("instantiate must accept a fan-in model");
+    }
+    const fmi2String invalid_mode_value[] = {"udp"};
+    if (fmi2SetString(component, transport_vr, 1, invalid_mode_value) != fmi2OK) {
+        return fail("set transport parameter for the fan-in rejection test");
+    }
+    if (fmi2SetupExperiment(component, fmi2False, 0.0, 0.0, fmi2False, 0.0) != fmi2OK ||
+        fmi2EnterInitializationMode(component) != fmi2OK ||
+        fmi2ExitInitializationMode(component) != fmi2Error) {
+        return fail("fan-in with a non-zmq transport must fail initialization");
+    }
+    if (g_last_log.find("fan-in") == std::string::npos ||
+        g_last_log.find("zmq") == std::string::npos) {
+        return fail("fan-in rejection must name the mode and the zmq transport");
+    }
+    fmi2FreeInstance(component);
+    set_mode(ChannelMode::FanOut);
+    set_role("adapter");
 
     // Role-aware stepping: adapter does receive -> apply -> step -> publish ->
     // send around a loopback byte transport.  The first step has no inbound

@@ -70,6 +70,7 @@ def generate_model(
             model,
             role=config.role,
             serialization=config.serialization,
+            mode=config.mode,
         )
 
     model.validate()
@@ -95,7 +96,7 @@ def generate_model(
     )
     write_model_json(effective, target / "model.json")
     backend.emit_schema(effective, target)
-    backend.generate_codec(effective, target, resolved_role)
+    backend.generate_codec(effective, target)
     return target
 
 
@@ -195,6 +196,7 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
             "        : m_model(model) {}\n"
             "\n"
             "    pyfmi_interop::TransportRole transport_role() const override;\n"
+            "    pyfmi_interop::ChannelMode channel_mode() const noexcept override;\n"
             "    pyfmi_interop::wire::PayloadFormat payload_format() const override;\n"
             "    bool wire_model_id(\n"
             "        std::array<std::uint8_t, "
@@ -294,6 +296,7 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
     wire_definitions = ""
     if _exposes_codec(model):
         role = str(model.role).capitalize()
+        channel_mode = "FanIn" if model.mode == "fan-in" else "FanOut"
         backend = get_serialization(str(model.serialization))
         payload_format_name = {
             "packed": "Packed",
@@ -316,6 +319,11 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
             "pyfmi_interop::TransportRole "
             "GeneratedWireCodec::transport_role() const {\n"
             f"    return pyfmi_interop::TransportRole::{role};\n"
+            "}\n"
+            "\n"
+            "pyfmi_interop::ChannelMode "
+            "GeneratedWireCodec::channel_mode() const noexcept {\n"
+            f"    return pyfmi_interop::ChannelMode::{channel_mode};\n"
             "}\n"
             "\n"
             "pyfmi_interop::wire::PayloadFormat "

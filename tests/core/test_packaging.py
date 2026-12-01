@@ -201,8 +201,10 @@ def test_runtime_and_model_resources(tmp_path):
     assert runtime["binary"].endswith(f"demo_model{platform_library_extension()}")
     assert runtime["serialization"] == "protobuf"
     assert runtime["format_id"] == 1
+    assert runtime["mode"] == "fan-out"
     assert "adapters" not in runtime
     assert model["name"] == "demo_model"
+    assert model["mode"] == "fan-out"
 
 
 def test_transport_json_documents_the_parameter_contract(tmp_path):
@@ -229,12 +231,45 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
         "deadline_s",
     ]
     assert transport["role"] == packed_model["role"]
+    assert transport["mode"] == "fan-out"
     assert re.fullmatch(r"[0-9a-f]{16}", transport["topic"])
     assert transport["topic"] == wire.model_id(model).hex()
     assert "env" not in transport
     assert "env_fallback" not in transport
     assert "default" not in transport
     assert transport["uri_examples"]
+
+
+def test_fan_in_transport_examples_bind_on_the_receiver(tmp_path):
+    model = replace(make_model(), mode="fan-in")
+    model_dir = generate_model(model, tmp_path / "gen")
+    library = tmp_path / "libdemo_model.so"
+    library.write_bytes(b"\x7fELF fake runtime")
+    destination = package_fmu(model_dir, library, tmp_path / "fan_in.fmu", model=model)
+
+    with ZipFile(destination) as archive:
+        transport = json.loads(archive.read("resources/transport.json"))
+        runtime = json.loads(archive.read("resources/runtime.json"))
+
+    assert runtime["mode"] == "fan-in"
+    assert transport["mode"] == "fan-in"
+    examples = transport["uri_examples"]
+    # The fan-in receiver is the convergence point and binds.
+    assert any(
+        example.startswith("zmq://")
+        and "role=receiver" in example
+        and "mode=fan-in" in example
+        and "peer=" not in example
+        for example in examples
+    )
+    # A fan-in sender connects to that receiver.
+    assert any(
+        example.startswith("zmq://")
+        and "role=sender" in example
+        and "peer=" in example
+        and "mode=fan-in" in example
+        for example in examples
+    )
 
 
 def test_packed_and_opaque_fmus_ship_only_their_own_schema(tmp_path):

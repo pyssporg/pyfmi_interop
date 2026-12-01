@@ -2,7 +2,7 @@
 id: IMP-002
 type: imp
 title: Adopt the parser-free Reduction seam from pyfmi_sysml2
-summary: Reduce once into a Reduction, restore typed start values on Variable, and drop the interop-side re-resolution
+summary: Reduced once into a Reduction, restored typed start on Variable, and dropped the interop-side re-resolution
 date: 2026-11-20
 status: implemented
 ---

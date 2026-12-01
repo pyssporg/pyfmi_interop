@@ -52,7 +52,6 @@ def render_adapter_wire_json(adapter: AdapterModel) -> str:
         "proto_package": (
             "pyfmi_interop.wire" if backend.name == "protobuf" else None
         ),
-        "role": adapter.role,
         "parameters": [
             {
                 "name": item.name,
@@ -100,6 +99,7 @@ def adapter_model_json(adapter: AdapterModel) -> bytes:
         "fingerprint": fingerprint(adapter.wire_model),
         "role": adapter.role,
         "serialization": adapter.serialization,
+        "mode": adapter.mode,
         "signals": [
             {
                 "name": item.name,
@@ -166,6 +166,7 @@ def wire_model_from_adapter_json(payload: Any) -> ModelDefinition:
         interface=payload.get("interface"),
         role=payload.get("role"),
         serialization=payload.get("serialization"),
+        mode=payload.get("mode", "fan-out"),
     )
 
 
@@ -437,6 +438,7 @@ def _resolve_uri_source(adapter: AdapterModel) -> str:
     bind = "model.bind_address" if "bind_address" in names else '""'
     peer = "model.peer_address" if "peer_address" in names else '""'
     role = adapter.role if adapter.role else "none"
+    mode = adapter.mode
     topic = model_id(adapter.wire_model).hex()
     return f'''
 std::string resolve_transport_uri(const {adapter.stem}_Instance& model,
@@ -462,6 +464,7 @@ std::string resolve_transport_uri(const {adapter.stem}_Instance& model,
     if (scheme == "zmq") {{
         const std::string role = "{role}";
         const std::string topic = "{topic}";
+        const std::string mode = "{mode}";
         if (bind.empty() && role != "receiver") {{
             error = "parameter 'bind_address' is required for transport 'zmq'";
             return {{}};
@@ -476,7 +479,7 @@ std::string resolve_transport_uri(const {adapter.stem}_Instance& model,
         if (!peer.empty()) {{
             uri += "peer=" + peer + "&";
         }}
-        uri += "role=" + role + "&topic=" + topic;
+        uri += "role=" + role + "&topic=" + topic + "&mode=" + mode;
         return uri;
     }}
     if (bind.empty()) {{

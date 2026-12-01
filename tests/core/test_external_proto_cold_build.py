@@ -78,9 +78,7 @@ class NestedExternalSerialization(Serialization):
             )
         }
 
-    def generate_codec(
-        self, model: ModelDefinition, out: str | Path, role: str
-    ) -> list[Path]:
+    def generate_codec(self, model: ModelDefinition, out: str | Path) -> list[Path]:
         return write_files(out, {"model_wire.cpp": _CODEC})
 
     def cmake_proto_sources(self, model: ModelDefinition) -> tuple[str, ...]:

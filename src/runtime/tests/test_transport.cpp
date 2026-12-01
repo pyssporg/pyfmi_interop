@@ -1,6 +1,7 @@
 #include "pyfmi_interop/runtime/loopback_transport.hpp"
 #include "pyfmi_interop/runtime/transport.hpp"
 #include "pyfmi_interop/runtime/wire.hpp"
+#include "pyfmi_interop/transport/transport_uri.hpp"
 #include "pyfmi_interop/transport/tcp_transport.hpp"
 #include "pyfmi_interop/transport/udp_transport.hpp"
 #include "pyfmi_interop/transport/unix_transport.hpp"
@@ -183,6 +184,34 @@ int main() {
         if (message.find("known transports:") == std::string::npos ||
             message.find("loopback") == std::string::npos) {
             return fail("unknown transport message must list known names");
+        }
+    }
+
+    // URI parsing: mode is optional (fan-out by default) and zmq-only.
+    {
+        const auto defaulted = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677");
+        if (defaulted.mode.has_value()) {
+            return fail("zmq URI without mode must stay unspecified");
+        }
+        const auto modelled = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
+            "&mode=fan-in");
+        if (!modelled.mode || *modelled.mode != "fan-in") {
+            return fail("zmq URI mode=fan-in");
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "udp://127.0.0.1:5000?mode=fan-in");
+            return fail("mode must be rejected on a non-zmq URI");
+        } catch (const TransportError&) {
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
+                "&mode=sideways");
+            return fail("unknown zmq mode must be rejected");
+        } catch (const TransportError&) {
         }
     }
 
@@ -398,13 +427,14 @@ int main() {
 
         ZmqTransport receiver;
         receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                            "&role=receiver&topic=" + topic);
+                            "&role=receiver&topic=" + topic + "&mode=fan-out");
         if (receiver.receive()) {
             return fail("zmq receive before send must be empty");
         }
 
         ZmqTransport sender;
-        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic);
+        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic +
+                          "&mode=fan-out");
 
         // A fresh SUB joins asynchronously; retry sends until the subscription
         // handshake lets the frame through.
@@ -429,7 +459,7 @@ int main() {
         // A receiver subscribed to a different model id must never see it.
         ZmqTransport other;
         other.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                         "&role=receiver&topic=8899aabbccddeeff");
+                         "&role=receiver&topic=8899aabbccddeeff&mode=fan-out");
         for (int attempt = 0; attempt < 100; ++attempt) {
             if (!sender.send(to_bytes(expected))) {
                 return fail("zmq second send");
@@ -443,6 +473,49 @@ int main() {
         sender.finalize();
         receiver.finalize();
         other.finalize();
+    }
+
+    // ZeroMQ fan-in: the receiver XSUB-binds, a late sender PUB-connects, and
+    // the subscription is replayed on attach so the frame arrives.
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq fan-in free port");
+        }
+        const std::string topic = "0011223344556677";
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport receiver;
+        receiver.initialize("zmq://" + endpoint + "?role=receiver&topic=" +
+                            topic + "&mode=fan-in");
+        if (receiver.receive()) {
+            return fail("zmq fan-in receive before send must be empty");
+        }
+
+        ZmqTransport sender;
+        sender.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                          "&role=sender&topic=" + topic + "&mode=fan-in");
+
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            if (!sender.send(to_bytes(expected))) {
+                return fail("zmq fan-in send");
+            }
+            received = receiver.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals(received, expected)) {
+            return fail("zmq fan-in round trip");
+        }
+        if (sender.stats().frames_sent == 0 ||
+            receiver.stats().frames_received != 1) {
+            return fail("zmq fan-in stats");
+        }
+
+        sender.finalize();
+        receiver.finalize();
     }
 #endif
 

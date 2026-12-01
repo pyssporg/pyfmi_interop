@@ -1,4 +1,6 @@
-"""Compatibility facade for :mod:`pyfmi_interop.core.packaging`."""
+"""Deprecated compatibility facade for :mod:`pyfmi_interop.core.packaging`;
+import from :mod:`pyfmi_interop.core` instead.
+"""
 
 from __future__ import annotations
 
