@@ -24,5 +24,6 @@ Channel is direction, role, and topic identity. Role is chosen at build time; pe
 | `adapter` | inputs and outputs | sender and receiver | publishes inputs, consumes outputs |
 | `none` | parameters only | none | no wire traffic |
 
+`adapter` composes those two parts; it is not a third channel implementation.
 `BuildConfig.role` may narrow the derived role, never widen it.
 Transport owns topology, ownership, and endpoints (`CP-010`); delivery is separate (`CP-011`). Topic identity comes from the wire model id, not authoring. The id hashes the model name and each wire signal's name, direction, value reference, and data type, parameters excluded, so any wire-interface change, including direction or rename, moves the topic. Topic is not a `BuildConfig` field.
