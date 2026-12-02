@@ -11,20 +11,19 @@ of the same interface.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import time
-import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, compile_runner, free_tcp_port, skip_reason
-
-from pyfmi_interop.core import BuildConfig, DataType, Direction, ModelSpec, Signal
-from pyfmi_interop.core.builder import build_model
-from pyfmi_interop.core.codegen import generate_model
-from pyfmi_interop.core.packaging import package_fmu
+from conftest import compile_runner, free_tcp_port, skip_reason
+from fmu_builder import (
+    CHANNEL_TRANSFER,
+    BuiltFmu,
+    build_channel_fmu,
+    channel_parameters,
+)
 
 _REASON = skip_reason()
 pytestmark = [
@@ -32,21 +31,6 @@ pytestmark = [
     pytest.mark.system,
     pytest.mark.skipif(_REASON is not None, reason=_REASON or "native runtime missing"),
 ]
-
-_TRANSFER = 42.0
-_RUNTIME_LIBRARY = REPO_ROOT / "build" / "runtime" / "libpyfmi_interop_runtime.a"
-_TRANSPORT_LIBRARY = REPO_ROOT / "build" / "runtime" / "libpyfmi_interop_transport.a"
-
-_HOOK = """#pragma once
-
-#include "model_runtime.hpp"
-
-inline void user_step(GeneratedModelRuntime& model, double time, double dt) {
-    (void)time;
-    (void)dt;
-    model.__STATUS__ = model.__COMMAND__;
-}
-"""
 
 _RUNNER = r"""
 #include <chrono>
@@ -160,87 +144,27 @@ int main(int argc, char** argv) {
 """
 
 
-def _spec() -> ModelSpec:
-    return ModelSpec(
-        name="channel_matrix",
-        step_size_s=0.01,
-        signals=(
-            Signal("command", 1, DataType.REAL, Direction.INPUT),
-            Signal("status", 2, DataType.REAL, Direction.OUTPUT, initial=0.0),
-        ),
-    )
-
-
-def _build(root: Path, role: str) -> tuple[Path, Path, dict]:
-    spec = _spec()
-    config = BuildConfig(serialization="protobuf", role=role)
-    sources = Path(generate_model(spec, root / role, config))
-    metadata = json.loads((sources / "model.json").read_text(encoding="utf-8"))
-    value_reference = {
-        signal["name"]: signal["fmi_value_reference"]
-        for signal in metadata["signals"]
-    }
-    if role in ("sender", "adapter"):
-        # model_impl.hpp is the write-if-absent hook and the only place model
-        # behaviour belongs: it copies the input onto the published output.
-        hook = _HOOK.replace(
-            "__STATUS__", f"m_vr{value_reference['status']}_status"
-        ).replace("__COMMAND__", f"m_vr{value_reference['command']}_command")
-        (sources / "model_impl.hpp").write_text(hook, encoding="utf-8")
-    library = Path(
-        build_model(
-            sources,
-            root / f"{role}-build",
-            runtime_library=_RUNTIME_LIBRARY,
-            transport_library=_TRANSPORT_LIBRARY,
-        )
-    )
-    fmu = Path(package_fmu(sources, library, root / f"{role}.fmu"))
-    assert zipfile.is_zipfile(fmu)
-    with zipfile.ZipFile(fmu) as archive:
-        binaries = [
-            name
-            for name in archive.namelist()
-            if name.startswith("binaries/") and name.endswith((".so", ".dylib", ".dll"))
-        ]
-    assert len(binaries) == 1
-    return sources, library, metadata
-
-
-def _parameters(endpoint: str, *, bind: bool) -> dict[str, str]:
-    return {
-        "transport": "zmq",
-        "local_address": endpoint if bind else "",
-        "peer_address": "" if bind else endpoint,
-    }
-
-
 def _command(
     binary: Path,
-    sources: Path,
-    metadata: dict,
+    fmu: BuiltFmu,
     parameters: dict[str, str],
     *,
     receive: bool,
     steps: int,
 ) -> list[str]:
-    fmi_value_reference = {
-        signal["name"]: signal["fmi_value_reference"]
-        for signal in metadata["signals"]
-    }
     return [
         str(binary),
-        str(metadata["guid"]),
-        str(sources) + os.sep,
-        str(fmi_value_reference["transport"]),
-        str(fmi_value_reference["local_address"]),
-        str(fmi_value_reference["peer_address"]),
-        str(fmi_value_reference["command"]),
-        str(fmi_value_reference["status"]),
+        str(fmu.metadata["guid"]),
+        str(fmu.sources) + os.sep,
+        str(fmu.value_reference("transport")),
+        str(fmu.value_reference("local_address")),
+        str(fmu.value_reference("peer_address")),
+        str(fmu.value_reference("command")),
+        str(fmu.value_reference("status")),
         parameters["transport"],
         parameters["local_address"],
         parameters["peer_address"],
-        repr(_TRANSFER),
+        repr(CHANNEL_TRANSFER),
         "1" if receive else "0",
         str(steps),
     ]
@@ -268,24 +192,23 @@ def test_sender_and_receiver_interoperate(
     label = "sender binds" if sender_binds else "receiver binds"
     endpoint = f"127.0.0.1:{free_tcp_port()}"
 
-    sender_sources, sender_library, sender_meta = _build(tmp_path, "sender")
-    receiver_sources, receiver_library, receiver_meta = _build(tmp_path, "receiver")
-    assert sender_meta["role"] == "sender"
-    assert receiver_meta["role"] == "receiver"
+    sender = build_channel_fmu(tmp_path, "sender")
+    receiver = build_channel_fmu(tmp_path, "receiver")
+    assert sender.metadata["role"] == "sender"
+    assert receiver.metadata["role"] == "receiver"
 
     sender_binary = compile_runner(
-        tmp_path, sender_library, _RUNNER, stem="sender-runner"
+        tmp_path, sender.library, _RUNNER, stem="sender-runner"
     )
     receiver_binary = compile_runner(
-        tmp_path, receiver_library, _RUNNER, stem="receiver-runner"
+        tmp_path, receiver.library, _RUNNER, stem="receiver-runner"
     )
 
-    receiver = subprocess.Popen(
+    receiver_process = subprocess.Popen(
         _command(
             receiver_binary,
-            receiver_sources,
-            receiver_meta,
-            _parameters(endpoint, bind=not sender_binds),
+            receiver,
+            channel_parameters(endpoint, bind=not sender_binds),
             receive=True,
             steps=1500,
         ),
@@ -294,12 +217,11 @@ def test_sender_and_receiver_interoperate(
         text=True,
     )
     time.sleep(0.4)
-    sender = subprocess.Popen(
+    sender_process = subprocess.Popen(
         _command(
             sender_binary,
-            sender_sources,
-            sender_meta,
-            _parameters(endpoint, bind=sender_binds),
+            sender,
+            channel_parameters(endpoint, bind=sender_binds),
             receive=False,
             steps=500,
         ),
@@ -308,8 +230,8 @@ def test_sender_and_receiver_interoperate(
         text=True,
     )
 
-    sender_out, sender_err, sender_code = _communicate([sender])[0]
-    receiver_out, receiver_err, receiver_code = _communicate([receiver])[0]
+    sender_out, sender_err, sender_code = _communicate([sender_process])[0]
+    receiver_out, receiver_err, receiver_code = _communicate([receiver_process])[0]
 
     assert sender_code == 0, f"{label}: sender failed: {sender_err}{sender_out}"
     assert receiver_code == 0, (
@@ -322,26 +244,25 @@ def test_sender_adapter_receiver_interoperate(tmp_path: Path) -> None:
     sender_endpoint = f"127.0.0.1:{free_tcp_port()}"
     adapter_endpoint = f"127.0.0.1:{free_tcp_port()}"
 
-    sender_sources, sender_library, sender_meta = _build(tmp_path, "sender")
-    adapter_sources, adapter_library, adapter_meta = _build(tmp_path, "adapter")
-    receiver_sources, receiver_library, receiver_meta = _build(tmp_path, "receiver")
-    assert sender_meta["role"] == "sender"
-    assert adapter_meta["role"] == "adapter"
-    assert receiver_meta["role"] == "receiver"
+    sender = build_channel_fmu(tmp_path, "sender")
+    adapter = build_channel_fmu(tmp_path, "adapter")
+    receiver = build_channel_fmu(tmp_path, "receiver")
+    assert sender.metadata["role"] == "sender"
+    assert adapter.metadata["role"] == "adapter"
+    assert receiver.metadata["role"] == "receiver"
 
     def runner(library: Path, stem: str) -> Path:
         return compile_runner(tmp_path, library, _RUNNER, stem=stem)
 
-    sender_binary = runner(sender_library, "sender-runner")
-    adapter_binary = runner(adapter_library, "adapter-runner")
-    receiver_binary = runner(receiver_library, "receiver-runner")
+    sender_binary = runner(sender.library, "sender-runner")
+    adapter_binary = runner(adapter.library, "adapter-runner")
+    receiver_binary = runner(receiver.library, "receiver-runner")
 
-    receiver = subprocess.Popen(
+    receiver_process = subprocess.Popen(
         _command(
             receiver_binary,
-            receiver_sources,
-            receiver_meta,
-            _parameters(adapter_endpoint, bind=False),
+            receiver,
+            channel_parameters(adapter_endpoint, bind=False),
             receive=True,
             steps=2000,
         ),
@@ -350,11 +271,10 @@ def test_sender_adapter_receiver_interoperate(tmp_path: Path) -> None:
         text=True,
     )
     time.sleep(0.3)
-    adapter = subprocess.Popen(
+    adapter_process = subprocess.Popen(
         _command(
             adapter_binary,
-            adapter_sources,
-            adapter_meta,
+            adapter,
             {
                 "transport": "zmq",
                 "local_address": adapter_endpoint,
@@ -368,12 +288,11 @@ def test_sender_adapter_receiver_interoperate(tmp_path: Path) -> None:
         text=True,
     )
     time.sleep(0.3)
-    sender = subprocess.Popen(
+    sender_process = subprocess.Popen(
         _command(
             sender_binary,
-            sender_sources,
-            sender_meta,
-            _parameters(sender_endpoint, bind=True),
+            sender,
+            channel_parameters(sender_endpoint, bind=True),
             receive=False,
             steps=500,
         ),
@@ -382,9 +301,9 @@ def test_sender_adapter_receiver_interoperate(tmp_path: Path) -> None:
         text=True,
     )
 
-    sender_out, sender_err, sender_code = _communicate([sender])[0]
-    adapter_out, adapter_err, adapter_code = _communicate([adapter])[0]
-    receiver_out, receiver_err, receiver_code = _communicate([receiver])[0]
+    sender_out, sender_err, sender_code = _communicate([sender_process])[0]
+    adapter_out, adapter_err, adapter_code = _communicate([adapter_process])[0]
+    receiver_out, receiver_err, receiver_code = _communicate([receiver_process])[0]
 
     assert sender_code == 0, f"sender failed: {sender_err}{sender_out}"
     assert adapter_code == 0, f"adapter failed: {adapter_err}{adapter_out}"

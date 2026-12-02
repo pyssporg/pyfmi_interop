@@ -10,7 +10,7 @@ summary: The test ladder and the default gate that prove generated sources, the 
 <!-- pb:index:start -->
 <!-- GENERATED FILE — do not edit. Regenerate with `pb registers`. -->
 - **TEST-001** [Test strategy](test-strategy.md) — Seven pytest markers grade the fault class; generated sources, the native build, and the packed FMU are the artifacts under test.
-- **TEST-002** [Interop matrix for generated artifacts](interop-matrix-for-generated-artifacts.md) — Sender, receiver, and adapter FMUs built from one interface exchange frames over ZMQ in both endpoint-ownership arrangements.
+- **TEST-002** [Interop matrix for generated artifacts](interop-matrix-for-generated-artifacts.md) — Sender, receiver, and adapter FMUs exchange frames over ZMQ in one-one, fan-out, fan-in, and adapter rows, both linked directly and loaded as packaged FMUs by FMPy.
 - **TEST-003** [Wire and envelope conformance](wire-and-envelope-conformance.md) — Verifies the v3 56-byte envelope, model id, payload format tag, CRCs, and payload backends on generated artifacts.
 - **TEST-004** [Transport ownership matrix](transport-parameter-matrix.md) — Verifies transport names, endpoint binding and connecting, initialization failure, parameter locking, and the ZMQ prefix filter.
 - **TEST-005** [Delivery and fill matrix](delivery-and-fill-matrix.md) — Verifies queue strategies, per-type fill, and queue_depth for sender, receiver, and adapter in the single FMI facade.

@@ -15,7 +15,7 @@ The verifier checking a frame or a generated FMU's payload uses this leaf to run
 
 ---
 
-Evidence status: covered. `tests/core/test_wire.py` pins the v3 header, the topic-first model id, the format tag, and the rejection cases, `src/runtime/tests/test_wire.cpp` pins the native codec, and `tests/core/test_wire_conformance.py` compares generated C++ and Python frames; all pass.
+Evidence status: covered. `tests/core/test_wire.py` pins the v3 header, model id, format tag, and rejection cases, `src/runtime/tests/test_wire.cpp` pins the native codec, `tests/core/test_wire_conformance.py` compares generated C++ and Python frames, and `tests/e2e/test_external_fmu_loader.py` exchanges `protobuf` and `packed` artifacts through FMPy.
 
 1. The header is 56 bytes with `model_id` first, `PFMI`, version 3, and header size 56 (`INFO-007`).
 2. The model id hashes the documented domain, model name, and wire records; parameters and addons are excluded (`CP-009`).

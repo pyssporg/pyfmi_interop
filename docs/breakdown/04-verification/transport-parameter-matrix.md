@@ -15,7 +15,7 @@ The verifier wiring a generated FMU to a peer uses this leaf to run the endpoint
 
 ---
 
-Evidence status: covered. `tests/core/test_transport_config.py` covers the packaged parameter contract, `src/runtime/tests/test_fmi2_api.cpp` covers initialization failure and locking, `src/runtime/tests/test_transport.cpp` covers all five backends including TCP stream reassembly, and the ZMQ ownership rows pass in `tests/e2e/test_channel_matrix.py`.
+Evidence status: covered. `tests/core/test_transport_config.py` covers the packaged parameter contract, `src/runtime/tests/test_fmi2_api.cpp` covers initialization failure and locking, `src/runtime/tests/test_transport.cpp` covers all five backends, the ZMQ ownership rows pass in `tests/e2e/test_channel_matrix.py`, and `tests/e2e/test_external_fmu_loader.py` proves a packaged FMU rejects missing, empty, and unknown transport values plus a ZMQ role with no endpoint.
 
 1. `transport` accepts `loopback`, `udp`, `tcp`, `unix`, and `zmq`; empty or unknown fails `fmi2ExitInitializationMode` for a non-`none` role (`INFO-008`, `CP-014`).
 2. `loopback` takes no endpoint; `udp`, `tcp`, and `unix` require `local_address`, and a Unix address is an absolute path or `@name`.

@@ -148,8 +148,12 @@ def test_model_description_is_valid_fmi2(tmp_path):
     assert variables["speed"].attrib["causality"] == "output"
     assert variables["speed"].attrib["variability"] == "continuous"
     assert variables["speed"].attrib["valueReference"] == "0"
+    assert variables["speed"].attrib["initial"] == "exact"
     assert variables["speed"].find("Real").attrib == {"unit": "m/s", "start": "1.5"}
     assert variables["setpoint"].attrib["causality"] == "input"
+    assert variables["setpoint"].attrib["initial"] == "exact"
+    assert variables["setpoint"].find("Real").attrib == {"start": "0.0"}
+    assert variables["label"].attrib["initial"] == "exact"
     assert variables["label"].find("String").attrib["start"] == "hi"
     assert variables["enable"].attrib["causality"] == "parameter"
     assert variables["enable"].attrib["variability"] == "fixed"
@@ -167,6 +171,7 @@ def test_model_description_is_valid_fmi2(tmp_path):
 
     outputs = root.findall("./ModelStructure/Outputs/Unknown")
     assert [item.attrib["index"] for item in outputs] == ["1", "3"]
+    assert root.find("./ModelStructure/InitialUnknowns") is None
 
 
 def test_adapter_description_has_no_default_experiment(tmp_path):

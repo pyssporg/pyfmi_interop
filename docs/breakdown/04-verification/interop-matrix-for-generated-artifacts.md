@@ -2,7 +2,7 @@
 id: TEST-002
 type: test
 title: Interop matrix for generated artifacts
-summary: Sender, receiver, and adapter FMUs built from one interface exchange frames over ZMQ in both endpoint-ownership arrangements.
+summary: Sender, receiver, and adapter FMUs exchange frames over ZMQ in one-one, fan-out, fan-in, and adapter rows, both linked directly and loaded as packaged FMUs by FMPy.
 date: 2026-12-02
 status: current
 ---
@@ -15,10 +15,10 @@ The verifier claiming that artifacts from one interface always interoperate need
 
 ---
 
-`tests/e2e/test_channel_matrix.py` builds artifacts from one `ModelSpec` — an interface with both an input and an output, narrowed per build through `BuildConfig.role` — and runs each in its own process through the FMI 2.0 C ABI, exchanging frames over `zmq`.
+`tests/e2e/fmu_builder.py` builds one `ModelSpec` — an input and an output — narrowed per build through `BuildConfig.role`. `tests/e2e/test_channel_matrix.py` loads each generated library through the FMI 2.0 C ABI, exchanging frames over `zmq`. `tests/e2e/test_external_fmu_loader.py` hands the packaged `.fmu` to FMPy, which extracts the archive, loads the binary from `binaries/<platform>/`, and drives the same exchange.
 
-The matrix carries the target rows: `test_sender_and_receiver_interoperate` runs both endpoint-ownership arrangements (`sender-binds` and `receiver-binds`), and `test_sender_adapter_receiver_interoperate` runs a sender through an adapter to a receiver. An adapter is the same runtime with both sockets (`INFO-006`), so it needs no separate implementation.
+The matrix carries one-one (`test_sender_and_receiver_interoperate`, both ownership arrangements), adapter (`test_sender_adapter_receiver_interoperate`), fan-out (`test_external_loader_fans_out_to_two_receivers`), and fan-in (`test_external_loader_fans_in_two_senders`) rows. External-loader rows cover `protobuf` and `packed`; fan-in uses a FIFO receiver so both sender values are observed. Fan-out/fan-in are ZMQ deployment topologies; TCP still accepts one peer. An adapter is the same runtime with both sockets (`INFO-006`).
 
-Evidence status: covered for the three rows above; the suite passes locally. This cannot prove delivery: the assertion is that a value arrived, never sample preservation under loss, and receive is latest-wins unless a queue is selected (`CP-011`, `TEST-005`).
+Evidence status: covered with the direct runner and FMPy. This cannot prove delivery: the assertion is that a value arrived, never sample preservation under loss, and receive is latest-wins unless a queue is selected (`CP-011`, `TEST-005`).
 
-The failure condition is a green suite that never loaded a generated FMU as both ends, or a role/ownership row that is skipped.
+The failure condition is a green suite that never loaded a packaged `.fmu` as both ends, or a role/ownership/backend/topology row that is skipped.

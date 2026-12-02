@@ -208,6 +208,7 @@ def test_declared_queue_depth_output_is_not_duplicated():
     assert len(depths) == 1
     assert depths[0].attrib["valueReference"] == "9"
     assert depths[0].attrib["causality"] == "output"
+    assert depths[0].attrib["initial"] == "calculated"
 
 
 # -- v3 model id ------------------------------------------------------------
@@ -354,6 +355,11 @@ def test_queue_receiver_exposes_queue_depth_addon_only(tmp_path):
         for item in root.findall("./ModelStructure/Outputs/Unknown")
     ]
     assert indices == ["1", "6"]  # y, then the addon after four parameters
+    initial = [
+        item.attrib["index"]
+        for item in root.findall("./ModelStructure/InitialUnknowns/Unknown")
+    ]
+    assert initial == ["1", "6"]
 
     latest = replace(receiver, queue="latest")
     _, plain = _package(latest, tmp_path, "latest.fmu")

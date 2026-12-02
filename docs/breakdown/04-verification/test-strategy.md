@@ -15,7 +15,7 @@ The maintainer choosing a level for a new check uses this node to know which fau
 
 ---
 
-Tests are organized by artifact, not module. `tests/core/` covers the SysML-free core, `tests/test_cli.py` and `tests/test_intent_boundaries.py` cover the command and static surfaces, and `src/runtime/tests/` plus `tests/e2e/test_channel_matrix.py` cover the native runtime and the multi-FMU exchange.
+Tests are organized by artifact, not module. `tests/core/` covers the SysML-free core, `tests/test_cli.py` and `tests/test_intent_boundaries.py` cover the command and static surfaces, and `src/runtime/tests/` plus `tests/e2e/test_channel_matrix.py` cover the native runtime and multi-FMU exchange. `tests/e2e/test_external_fmu_loader.py` loads the packaged `.fmu` through FMPy, exercising the shipped archive through an external FMI 2.0 host.
 
 | Marker | Fault class | Artifact |
 |---|---|---|
@@ -29,4 +29,4 @@ Tests are organized by artifact, not module. `tests/core/` covers the SysML-free
 
 The default gate is `python -m pytest -m "not slow"` plus `ctest` after the native build; the full suite is `python -m pytest`, and goldens are compared, never regenerated.
 
-Evidence status: covered. The default `pytest -m "not slow"` gate passes, `ctest` passes the runtime, FMI API, wire, and transport tests (including TCP stream reassembly), and the ZMQ sender/receiver and sender/adapter/receiver matrix passes in both endpoint-ownership arrangements.
+Evidence status: covered. `pytest -m "not slow"` passes (`233 passed, 1 skipped`) and `ctest` passes the runtime, FMI API, wire, and transport tests. The ZMQ matrix passes one-one, fan-out, fan-in, and adapter rows, and FMPy loads packaged FMUs for both serialization backends.
