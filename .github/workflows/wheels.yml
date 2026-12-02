@@ -23,6 +23,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build
 
+      - name: Install pyfmi-interfaces headers
+        # The FMI 2.0 headers come from this dependency; CMake resolves them
+        # through pyfmi_interfaces.fmi2_headers().
+        run: >-
+          python -m pip install
+          "https://github.com/pyssporg/pyfmi_interfaces/releases/download/v0.6.0/pyfmi_interfaces-0.6.0-py3-none-any.whl"
+
       - name: Build the native runtime first
         # setup.py refuses to build a wheel without build/runtime/.
         run: |

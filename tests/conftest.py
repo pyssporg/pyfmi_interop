@@ -25,6 +25,7 @@ from pyfmi_interop.core import (
     Signal,
 )
 from pyfmi_interop.core.ir import deterministic_guid
+from pyfmi_interop.core.native import fmi2_include_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,7 +85,7 @@ def compile_runner(
     source = directory / f"{stem}.cpp"
     source.write_text(source_text, encoding="utf-8")
     executable = directory / stem
-    headers = REPO_ROOT / "3rd_party" / "fmi2" / "headers"
+    headers = fmi2_include_dir()
     completed = subprocess.run(
         [
             _CXX or "c++",

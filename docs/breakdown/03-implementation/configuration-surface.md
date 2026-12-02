@@ -15,7 +15,7 @@ The integrator choosing a build or deployment value uses this leaf to see every 
 
 ---
 
-One build path takes IR JSON or a `ModelSpec` plus `BuildConfig` and emits one generated C++17 model. A separate adapter artifact is gone: `role=adapter` composes the sender and receiver parts (`INFO-006`). One FMI facade, `src/runtime/src/fmi2_cs_api.cpp`, serves every artifact.
+One build path takes IR JSON or a `ModelSpec` plus `BuildConfig` and emits one generated C++17 model. A separate adapter artifact is gone: `role=adapter` composes the sender and receiver parts (`INFO-006`). Each generated model compiles the FMI 2.0 shell from `pyfmi_interfaces.generate_c_runtime` plus interop's hook adapter; the old `src/runtime/src/fmi2_cs_api.cpp` facade remains only in the shared convenience target and is not part of a generated artifact.
 
 | Surface | Fields |
 |---|---|

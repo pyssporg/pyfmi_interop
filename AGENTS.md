@@ -40,6 +40,10 @@ as an FMI 2.0 CoSimulation FMU. It is SysML-free.
   loads through `pycps_sysml`, reduces once to a parser-free `Reduction`, maps
   it to `ModelSpec`, and calls the interop generator; interop never parses SysML
   and never re-resolves the export unit.
+- FMI header and model-description XML tooling is the allowed edge to
+  `pyfmi_interfaces`, a direct-URL dependency: `core/interfaces_bridge.py`
+  projects a model onto its reduction and `core/packaging.py` imports the
+  renderer lazily. The dependency must not be added to `[build-system].requires`.
 - The C++ layer in `src/runtime/` owns the reusable `ModelRuntime` interface,
   the fixed-step scheduler, the wire codec, the serialization backends, the FMI
   facade, and the `Transport` registry; the UDP, TCP, Unix, and ZeroMQ backends

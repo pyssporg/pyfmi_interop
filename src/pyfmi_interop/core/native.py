@@ -20,6 +20,7 @@ __all__ = [
     "cmake_module_dir",
     "default_runtime_library_path",
     "default_transport_library_path",
+    "fmi2_include_dir",
     "runtime_include_dirs",
     "runtime_library_name",
     "runtime_search_paths",
@@ -42,6 +43,37 @@ def transport_library_name() -> str:
     if sys.platform == "win32":
         return f"{TRANSPORT_LIBRARY_NAME}.lib"
     return f"lib{TRANSPORT_LIBRARY_NAME}.a"
+
+
+def fmi2_include_dir() -> Path:
+    """Return the directory holding the FMI 2.0 headers.
+
+    The headers come from the installed :mod:`pyfmi_interfaces` package, which
+    owns them; this repository does not vendor a second copy.  The import is
+    deferred to call time because ``setup.py`` imports this module during PEP
+    517 metadata generation, where build isolation must not require the
+    dependency.
+    """
+
+    try:
+        import pyfmi_interfaces
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise RuntimeError(
+            "the FMI 2.0 headers are provided by pyfmi-interfaces, which is not "
+            "installed; install pyfmi-interfaces or point "
+            "PYFMI_INTEROP_FMI2_INCLUDE_DIR at the headers"
+        ) from exc
+
+    try:
+        headers = pyfmi_interfaces.fmi2_headers()
+        first = next(iter(headers))
+    except Exception as exc:  # noqa: BLE001 - surface any provider failure
+        raise RuntimeError(
+            "pyfmi-interfaces could not provide the FMI 2.0 headers; install "
+            "pyfmi-interfaces from an unpacked (non-zipped) distribution"
+        ) from exc
+
+    return Path(first).parent
 
 
 def bundled_include_dir() -> Path:

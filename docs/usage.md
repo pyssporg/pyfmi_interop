@@ -28,7 +28,8 @@ carries the prebuilt static runtime and transport archives plus the public
 headers and `wire.cmake`; it cannot be built without the native archives in
 `build/runtime/`.
 
-The package has no runtime dependency and no `[sysml]` extra: SysML ingestion,
+The package depends on `pyfmi-interfaces` for FMI header and
+`modelDescription.xml` tooling, and has no `[sysml]` extra: SysML ingestion,
 its dialect packages, and the vocabulary are installed with `pyfmi-sysml` from
 its own checkout.
 
@@ -286,6 +287,8 @@ version.
 
 ## FMI XML notes
 
+- The document is rendered through `pyfmi_interfaces.model_description`;
+  `core/interfaces_bridge.py` projects the model onto its reduction.
 - The document is FMI 2.0 with exactly one `CoSimulation` element.
 - The FMI `modelIdentifier` is the generated model name; the binary in the
   archive uses the same stem.

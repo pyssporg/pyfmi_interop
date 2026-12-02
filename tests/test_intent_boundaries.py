@@ -73,17 +73,20 @@ def test_python_is_not_a_runtime_endpoint() -> None:
     assert offenders == []
 
 
-def test_external_adapter_generator_is_not_a_dependency_or_import() -> None:
+def test_fmi_artifact_source_is_declared_and_used() -> None:
     pyproject = (_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert "pyfmi_interfaces" not in pyproject
+    assert re.search(
+        r'"pyfmi-interfaces @ https://github\.com/pyssporg/pyfmi_interfaces/'
+        r'releases/download/v[^/]+/pyfmi_interfaces-[^"]+\.whl"',
+        pyproject,
+    )
 
-    forbidden = re.compile(r"\bpyfmi_interfaces\b")
-    offenders = [
-        str(path.relative_to(_ROOT))
-        for path in _python_files(_PACKAGE)
-        if forbidden.search(path.read_text(encoding="utf-8"))
-    ]
-    assert offenders == []
+    packaging = (_PACKAGE / "core" / "packaging.py").read_text(encoding="utf-8")
+    assert re.search(
+        r"(?:from\s+pyfmi_interfaces\.model_description|"
+        r"import\s+pyfmi_interfaces\.model_description)",
+        packaging,
+    )
 
 
 def test_deleted_adapter_modules_are_gone() -> None:

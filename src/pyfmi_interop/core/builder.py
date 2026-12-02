@@ -178,6 +178,7 @@ def build_model(
     configure.extend(
         [
             f"-DPYFMI_INTEROP_RUNTIME_INCLUDE_DIR={include}",
+            f"-DPYFMI_INTEROP_FMI2_INCLUDE_DIR={native.fmi2_include_dir()}",
             f"-DPYFMI_INTEROP_RUNTIME_LIBRARY={library}",
             f"-DPYFMI_INTEROP_CMAKE_DIR={cmake_module}",
         ]

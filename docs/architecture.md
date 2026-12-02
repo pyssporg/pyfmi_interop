@@ -7,8 +7,12 @@ below it knows the model's signals or equations.
 
 There is one build path: IR JSON or `ModelSpec` plus `BuildConfig` becomes one
 generated C++17 model, built against the static runtime and packaged as an FMI
-2.0 CoSimulation FMU. There is one FMI facade,
-`src/runtime/src/fmi2_cs_api.cpp`, and one generated-model path. A separate
+2.0 CoSimulation FMU. A generated model uses the FMI 2.0 shell emitted by
+`pyfmi_interfaces.generate_c_runtime`; interop supplies the model side through
+its hook file and reuses `ModelRuntime`, `Channel`, the wire codec, the
+transports, and the protobuf payload. The old hand-written facade,
+`src/runtime/src/fmi2_cs_api.cpp`, stays only in the convenience shared target
+for external consumers and is not part of a generated artifact. A separate
 adapter artifact is gone: `role=adapter` is the sender and receiver parts of the
 same runtime, not a second implementation.
 
@@ -37,7 +41,7 @@ separate composition layer (`pyfmi_sysml`) in another repository.
 | `src/pyfmi_interop/core/timing.py` | Rate and deadline validation, step alignment, schedule construction. |
 | `src/pyfmi_interop/core/codegen/` | Emits the C++ source tree and the per-model `CMakeLists.txt`. |
 | `src/pyfmi_interop/core/builder.py` | Configures and runs the CMake build. |
-| `src/pyfmi_interop/core/packaging.py` | Emits FMI 2.0 `modelDescription.xml` and the deterministic `.fmu` zip. |
+| `src/pyfmi_interop/core/packaging.py` | Maps a model to the `pyfmi_interfaces` reduction, renders FMI 2.0 `modelDescription.xml`, and writes the deterministic `.fmu` zip. |
 | `src/pyfmi_interop/core/pipeline.py` | `Compilation` and `compile_model`: generate, build, package in one call. |
 | `src/pyfmi_interop/cli.py` | The `pyfmi-interop` command surface. |
 
@@ -55,8 +59,8 @@ includes, and the `PyfmiInterop` vocabulary belong to that composition layer.
 
 `src/runtime/` is a static runtime shared by every generated model:
 
-- `ModelRuntime` — the interface between a generated model and the FMI facade,
-  the scheduler, and the transports.
+- `ModelRuntime` — the interface between a generated model and `Channel`, the
+  scheduler, and the transports.
 - The fixed-step realtime scheduler — owns the clock, the step loop, deadline
   accounting, and the optional spin-wait.
 - The wire codec — encodes and decodes the shared envelope and derives the v3
@@ -85,12 +89,25 @@ protocol semantics are outside this repository.
 
 ### Generated model layer
 
-Per model, codegen emits a small C++17 project (`model_runtime.hpp`,
-`model_runtime.cpp`, `model_impl.hpp`, `bindings.cpp`, `model.json`, and
-`CMakeLists.txt`) with:
+Per model, codegen emits a small C++17 project. The FMI shell comes from
+`pyfmi_interfaces.generate_c_runtime` as `<model>_fmi.cpp`, `<model>_hooks.h`,
+`<model>.h`, `<model>_InterfaceCommon.h`, and the copied `fmi2/` headers.
+Interop emits `model_runtime.hpp`, `model_runtime.cpp`, `model_impl.hpp`,
+`bindings.cpp`, the generated codec (`model_wire.cpp` or the selected
+backend's artifact), `model.json`, and `CMakeLists.txt`, and replaces the
+created-once `<model>_model.cpp` stub with its sync adapter.
 
-- typed signal members and value-reference accessors;
-- publish and consume hooks that carry the step frame;
+The generated project builds `<model>_fmi.cpp`, `<model>_model.cpp`,
+`model_runtime.cpp`, `bindings.cpp`, and the codec translation unit. Its
+include path contains the source directory and its `fmi2/` child. It links the
+static runtime archive whole-archive, the transport archive, protobuf when the
+backend needs it, and `Threads`; it does not link the old shared facade or
+compile `fmi2_cs_api.cpp`. The model contains:
+
+- the shell-owned typed signal members and value-reference accessors;
+- a hook adapter that syncs parameters once, inputs before the channel step,
+  and outputs after it;
+- publish and consume hooks that carry the step frame through `Channel`;
 - the generated `queue_strategy`, `queue_capacity`, and `fill_strategy`;
 - the `user_step` hook, where the model's equations belong;
 - the global factory `pyfmi_interop_create_model` and its destroy function.
@@ -238,7 +255,7 @@ the transport backend only moves bytes.
 - **Optional spin-wait.** A build or runtime option can spin-wait to reduce
   wake-up latency at the cost of CPU. It is not the default.
 - **Threads.** The standalone scheduler runs its step loop on the realtime
-  thread. The FMI facade is synchronous: `fmi2DoStep` calls
+  thread. The FMI shell is synchronous: `fmi2DoStep` reaches
   `ModelRuntime::step` on the caller's thread and creates no background
   thread.
 
@@ -246,11 +263,11 @@ the transport backend only moves bytes.
 
 | Owned by the generator | Owned by the runtime | Owned by the user |
 | --- | --- | --- |
-| signal members and accessors | `ModelRuntime`, scheduler, `Transport` registry | `user_step` equations |
+| typed shell members and hook adapter | `ModelRuntime`, scheduler, `Channel`, `Transport` registry | `user_step` equations |
 | publish/consume hooks | loopback frames and transport lifecycle | transport configuration values |
-| queue and fill metadata | delivery policy, FMI facade, and deadline accounting | model parameters and initial values |
-| factory and CMakeLists | static runtime and headers | — |
-| FMI XML and archive | addon outputs | — |
+| queue and fill metadata | delivery policy, `Channel`, and deadline accounting | model parameters and initial values |
+| factory, model sources, and CMakeLists | static runtime and headers | — |
+| FMI shell and XML (via `pyfmi_interfaces`) and archive | addon outputs | — |
 
 Generated sources are build output, with one exception: `model_impl.hpp` holds
 the `user_step` hook and is the only generated file meant to be edited. Change

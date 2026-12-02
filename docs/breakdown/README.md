@@ -20,4 +20,4 @@ IDs: `CP-` interface capability (product or architecture), `INFO-` current-state
 
 ## Excludes
 
-Runnable examples live in `examples/`; generated builds in `build/` and `/tmp`; generated sources and FMUs are build output, never checked in; the FMI 2.0 headers are vendored in `3rd_party/fmi2/headers/`.
+Runnable examples live in `examples/`; generated builds in `build/` and `/tmp`; generated sources and FMUs are build output, never checked in; the FMI 2.0 headers come from `pyfmi_interfaces.fmi2_headers()` and are kept in step with the installed dependency.

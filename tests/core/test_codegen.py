@@ -24,7 +24,13 @@ from pyfmi_interop.ir import (
 EXPECTED_FILES = {
     "CMakeLists.txt",
     "bindings.cpp",
+    "demo_model.h",
     "demo_model.proto",
+    "demo_model_InterfaceCommon.h",
+    "demo_model_fmi.cpp",
+    "demo_model_hooks.h",
+    "demo_model_model.cpp",
+    "fmi2",
     "model.json",
     "model_impl.hpp",
     "model_runtime.cpp",
@@ -62,12 +68,49 @@ def test_generate_writes_self_contained_tree(tmp_path):
     assert (target / "model.json").read_text(encoding="utf-8").endswith("\n")
 
 
+def test_generated_tree_uses_the_interfaces_fmi_shell(tmp_path):
+    target = generate_model(make_model(), tmp_path / "gen")
+
+    for name in (
+        "demo_model_fmi.cpp",
+        "demo_model_model.cpp",
+        "demo_model_hooks.h",
+        "demo_model.h",
+        "demo_model_InterfaceCommon.h",
+        "model_runtime.cpp",
+        "bindings.cpp",
+        "model_wire.cpp",
+        "demo_model.proto",
+        "fmi2/fmi2Functions.h",
+        "fmi2/fmi2FunctionTypes.h",
+        "fmi2/fmi2TypesPlatform.h",
+    ):
+        assert (target / name).is_file(), name
+
+    hooks = (target / "demo_model_model.cpp").read_text(encoding="utf-8")
+    shell = (target / "demo_model_fmi.cpp").read_text(encoding="utf-8")
+    assert "demo_model_model_initialize" in hooks
+    assert "demo_model_context(instance)" in hooks
+    assert "state->channel->step(" in hooks
+    assert "demo_model_model_do_step" in shell
+    for source in sorted(target.glob("*.cpp")):
+        text = source.read_text(encoding="utf-8")
+        assert "fmi2_cs_api.cpp" not in text, source.name
+
+
 def test_generate_is_byte_deterministic(tmp_path):
     first = generate_model(make_model(), tmp_path / "first")
     second = generate_model(make_model(), tmp_path / "second")
 
-    for name in sorted(EXPECTED_FILES):
-        assert (first / name).read_bytes() == (second / name).read_bytes(), name
+    first_files = sorted(
+        path.relative_to(first) for path in first.rglob("*") if path.is_file()
+    )
+    second_files = sorted(
+        path.relative_to(second) for path in second.rglob("*") if path.is_file()
+    )
+    assert first_files == second_files
+    for name in first_files:
+        assert (first / name).read_bytes() == (second / name).read_bytes(), str(name)
 
 
 def test_generated_sources_carry_generator_header(tmp_path):
@@ -331,7 +374,12 @@ def test_cmake_exposes_runtime_and_wire_cache_vars(tmp_path):
     assert "PYFMI_INTEROP_RUNTIME_LIBRARY" in cmake
     assert "PYFMI_INTEROP_CMAKE_DIR" in cmake
     assert "PYFMI_INTEROP_SOURCE_DIR" not in cmake
-    assert "add_library(demo_model SHARED model_runtime.cpp bindings.cpp)" in cmake
+    assert "demo_model_fmi.cpp" in cmake
+    assert "demo_model_model.cpp" in cmake
+    assert "model_runtime.cpp" in cmake
+    assert "bindings.cpp" in cmake
+    assert "fmi2_cs_api.cpp" not in cmake
+    assert '${CMAKE_CURRENT_SOURCE_DIR}/fmi2' in cmake
     assert 'OUTPUT_NAME "demo_model"' in cmake
     assert "CMAKE_CXX_STANDARD 17" in cmake
     assert 'include("${PYFMI_INTEROP_CMAKE_DIR}/wire.cmake")' in cmake

@@ -197,18 +197,26 @@ endif()
 {transport_config}
 find_package(Threads REQUIRED)
 
-add_library({model.name} SHARED model_runtime.cpp bindings.cpp)
+add_library(
+    {model.name} SHARED
+    {model.name}_fmi.cpp
+    {model.name}_model.cpp
+    model_runtime.cpp
+    bindings.cpp
+)
 target_compile_features({model.name} PRIVATE cxx_std_17)
 target_include_directories(
     {model.name}
     PRIVATE
     "${{CMAKE_CURRENT_SOURCE_DIR}}"
+    "${{CMAKE_CURRENT_SOURCE_DIR}}/fmi2"
     "${{PYFMI_INTEROP_RUNTIME_INCLUDE_DIR}}"
 )
 {transport_include}pyfmi_interop_configure_wire({model.name})
 {backend_additions}{wire_sources}
-# Whole-archive keeps every runtime object, including the FMI facade and the
-# weak default model factory, in the packaged model library.
+# Whole-archive keeps every runtime object in the packaged model library.  The
+# archive no longer carries the FMI facade, so the generated shell owns the FMI
+# entry points and there are no duplicate symbols.
 if(MSVC)
     target_link_options(
         {model.name}

@@ -30,7 +30,9 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Topic :: Scientific/Engineering",
 ]
-dependencies = []
+dependencies = [
+  "pyfmi-interfaces @ https://github.com/pyssporg/pyfmi_interfaces/releases/download/v0.6.0/pyfmi_interfaces-0.6.0-py3-none-any.whl"
+]
 
 [project.optional-dependencies]
 dev = [

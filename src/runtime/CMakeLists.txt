@@ -1,11 +1,41 @@
 set(PYFMI_INTEROP_RUNTIME_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
-set(PYFMI_INTEROP_FMI2_INCLUDE_DIR ${PROJECT_SOURCE_DIR}/3rd_party/fmi2/headers)
+
+# The FMI 2.0 headers are owned by the installed pyfmi-interfaces package; this
+# repository does not vendor a copy.  A caller may pass the directory directly
+# (the Python builder does), otherwise resolve it through that package.
+set(PYFMI_INTEROP_FMI2_INCLUDE_DIR "" CACHE PATH
+    "Directory containing the FMI 2.0 headers (provided by pyfmi-interfaces).")
+if(NOT PYFMI_INTEROP_FMI2_INCLUDE_DIR)
+    set(_pyfmi_interop_fmi2_result 1)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" -c
+                "import pathlib, pyfmi_interfaces; print(pathlib.Path(pyfmi_interfaces.fmi2_headers()[0]).parent)"
+            OUTPUT_VARIABLE _pyfmi_interop_fmi2_dir
+            RESULT_VARIABLE _pyfmi_interop_fmi2_result
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+    endif()
+    if(NOT _pyfmi_interop_fmi2_result EQUAL 0 OR NOT _pyfmi_interop_fmi2_dir)
+        message(FATAL_ERROR
+            "FMI 2.0 headers not found. Install pyfmi-interfaces "
+            "(pip install pyfmi-interfaces) or pass "
+            "-DPYFMI_INTEROP_FMI2_INCLUDE_DIR=<directory containing fmi2Functions.h>.")
+    endif()
+    set(PYFMI_INTEROP_FMI2_INCLUDE_DIR "${_pyfmi_interop_fmi2_dir}" CACHE PATH
+        "Directory containing the FMI 2.0 headers (provided by pyfmi-interfaces)."
+        FORCE)
+endif()
 
 find_package(Threads REQUIRED)
 
-# The static runtime owns the FMI facade as well as the reusable runtime so a
-# generated model links the complete FMI ABI.  The shared target below is only a
-# convenience wrapper that retains every object of this archive.
+# The static runtime owns the reusable runtime, the wire codec, and Channel.
+# The FMI 2.0 facade is not part of this archive: a generated model brings its
+# own pyfmi_interfaces shell, so keeping the old facade here would duplicate the
+# FMI entry points.  The shared target below keeps the facade for external
+# consumers that link pyfmi_interop_fmi2_cs directly.
 add_library(pyfmi_interop_runtime STATIC
     src/model_runtime.cpp
     src/model_factory_default.cpp
@@ -14,7 +44,7 @@ add_library(pyfmi_interop_runtime STATIC
     src/scheduler.cpp
     src/wire.cpp
     src/payload.cpp
-    src/fmi2_cs_api.cpp
+    src/channel.cpp
 )
 
 target_include_directories(pyfmi_interop_runtime
@@ -31,9 +61,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(pyfmi_interop_runtime PRIVATE -Wall -Wextra)
 endif()
 
-# A shared library needs at least one source.  This deterministic anchor keeps
-# the target's own translation unit empty; the actual content is whole-archive
-# linked from pyfmi_interop_runtime.
+# The convenience shared target keeps the hand-written FMI facade so external
+# consumers that link pyfmi_interop_fmi2_cs keep working.  Generated models do
+# not use it; they compile their own pyfmi_interfaces shell.  The deterministic
+# anchor anchors the target's own translation units; the rest of the runtime is
+# whole-archive linked from pyfmi_interop_runtime.
 set(PYFMI_INTEROP_FMI2_SHARED_ANCHOR
     "${CMAKE_CURRENT_BINARY_DIR}/fmi2_cs_shared_anchor.cpp")
 if(NOT EXISTS "${PYFMI_INTEROP_FMI2_SHARED_ANCHOR}")
@@ -43,6 +75,7 @@ endif()
 
 add_library(pyfmi_interop_fmi2_cs SHARED
     "${PYFMI_INTEROP_FMI2_SHARED_ANCHOR}"
+    src/fmi2_cs_api.cpp
 )
 
 target_include_directories(pyfmi_interop_fmi2_cs
@@ -125,4 +158,14 @@ if(BUILD_TESTING AND PYFMI_INTEROP_BUILD_TESTS)
         target_compile_options(pyfmi_interop_transport_test PRIVATE -Wall -Wextra)
     endif()
     add_test(NAME pyfmi_interop_transport_test COMMAND pyfmi_interop_transport_test)
+
+    add_executable(pyfmi_interop_channel_test
+        tests/test_channel.cpp
+    )
+    target_link_libraries(pyfmi_interop_channel_test PRIVATE pyfmi_interop_runtime)
+    pyfmi_interop_link_transport_whole_archive(pyfmi_interop_channel_test)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(pyfmi_interop_channel_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME pyfmi_interop_channel_test COMMAND pyfmi_interop_channel_test)
 endif()

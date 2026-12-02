@@ -18,7 +18,8 @@ Generated C++17 model + per-model CMakeLists.txt
         │  core/builder.py — CMake
         ▼
 Static runtime + model library
-        │  core/packaging.py — FMI 2.0 modelDescription.xml + deterministic zip
+        │  core/packaging.py — FMI 2.0 modelDescription.xml via pyfmi_interfaces
+        │                      + deterministic zip
         ▼
 FMI 2.0 CoSimulation .fmu
 ```
@@ -32,11 +33,12 @@ the payload-format tag; the model id becomes the ZeroMQ topic.
 The Python layer is SysML-free and lives in `core/`. It holds `spec.py`
 (`ModelSpec`, `BuildConfig`), `ir.py`, `timing.py`, `attributes.py`, `roles.py`
 (role derivation), `delivery.py` (queue and fill), `addons.py`, `runtime_parameters.py`,
-`wire/`, `serialization/`, `codegen/`, `builder.py`, `packaging.py`, and
-`pipeline.py`; `cli.py` sits at the package root. `core/serialization/` is the
-payload seam: `protobuf` (canonical) and `packed` (deterministic little-endian,
-dependency-free); `opaque` is a known backend that emits only `wire.json` and no
-codec, and is unsupported for a runtime wire role. Unknown names fail. SysML
+`wire/`, `serialization/`, `codegen/`, `builder.py`, `packaging.py`,
+`interfaces_bridge.py`, and `pipeline.py`; `cli.py` sits at the package root.
+`core/serialization/` is the payload seam: `protobuf` (canonical) and `packed`
+(deterministic little-endian, dependency-free); `opaque` is a known backend that
+emits only `wire.json` and no codec, and is unsupported for a runtime wire role.
+Unknown names fail. SysML
 ingestion lives in `pyfmi_sysml`.
 
 The C++ layer in `src/runtime/` owns the `ModelRuntime` interface, the fixed-step
@@ -110,7 +112,8 @@ Both native archives must exist before the wheel is built. An editable install
 does not require them, but generated models have no runtime to link until
 `build/runtime/` holds the archives.
 
-The package has no runtime dependency and no `[sysml]` extra. SysML ingestion is
+The package depends on `pyfmi-interfaces` for FMI header and
+`modelDescription.xml` tooling, and has no `[sysml]` extra. SysML ingestion is
 installed with `pyfmi-sysml` from its own checkout.
 
 ## Quickstart

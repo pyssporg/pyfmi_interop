@@ -107,6 +107,25 @@ def generate_model(
     write_model_json(effective, target / "model.json")
     backend.emit_schema(effective, target)
     backend.generate_codec(effective, target)
+
+    # The FMI 2.0 shell is owned by pyfmi_interfaces.  The model name is both
+    # package and component so the direct export collapses the stem to the FMI
+    # model identifier.  Interop supplies the model side: the hook file below
+    # replaces the created-once stub with the sync adapter.
+    from pyfmi_interfaces import generate_c_runtime
+
+    from ..interfaces_bridge import reduction_for_model
+
+    generate_c_runtime(
+        reduction_for_model(effective),
+        target,
+        component=effective.name,
+        prefix=effective.name,
+    )
+    _write(
+        target / f"{effective.name}_model.cpp",
+        _render_shell_hooks(effective),
+    )
     return target
 
 
@@ -717,6 +736,270 @@ def _consume_signal(signal: Signal) -> str:
         + "\n"
         + "    }"
     )
+
+
+def _instance_value(signal: Signal, expression: str) -> str:
+    """Build a runtime ``Value`` from one generated shell member."""
+
+    if signal.data_type is DataType.REAL:
+        return f"pyfmi_interop::Value::make_real({expression})"
+    if signal.data_type is DataType.INTEGER:
+        return f"pyfmi_interop::Value::make_integer({expression})"
+    if signal.data_type is DataType.BOOLEAN:
+        return f"pyfmi_interop::Value::make_boolean({expression})"
+    return f"pyfmi_interop::Value::make_string({expression}.c_str())"
+
+
+def _sync_write(signal: Signal, expression: str) -> str:
+    """Copy one shell member into the runtime through the typed write path."""
+
+    value = _instance_value(signal, expression)
+    return (
+        f"    if (!runtime.write({signal.fmi_value_reference}u, {value})) {{\n"
+        "        return fmi2Error;\n"
+        "    }"
+    )
+
+
+def _sync_read(signal: Signal, expression: str) -> str:
+    """Copy one runtime value back into its shell member."""
+
+    if signal.data_type is DataType.REAL:
+        assignment = f"{expression} = value.real_value;"
+    elif signal.data_type is DataType.INTEGER:
+        assignment = f"{expression} = value.integer_value;"
+    elif signal.data_type is DataType.BOOLEAN:
+        assignment = f"{expression} = value.boolean_value;"
+    else:
+        assignment = f"{expression} = value.string_value;"
+    return (
+        "    {\n"
+        "        pyfmi_interop::Value value;\n"
+        f"        if (!runtime.read({signal.fmi_value_reference}u, value)) {{\n"
+        "            return fmi2Error;\n"
+        "        }\n"
+        f"        {assignment}\n"
+        "    }"
+    )
+
+
+def _render_shell_hooks(model: ModelDefinition) -> str:
+    """Return the generated pyfmi_interfaces hook translation unit.
+
+    The shell owns the typed ``Instance`` and the FMI entry points; interop's
+    generated ``ModelRuntime`` owns the wire codec and ``Channel`` owns the
+    transports.  This adapter only moves values across the seam: parameters
+    once at initialization, inputs before the channel step, outputs after it,
+    and the addon diagnostic from the channel itself.
+    """
+
+    from ..interfaces_bridge import addon_member, instance_member
+
+    stem = model.name
+    signals = ordered_signals(model)
+    parameters = [
+        signal for signal in signals if signal.direction is Direction.PARAMETER
+    ]
+    inputs = [signal for signal in signals if signal.direction is Direction.INPUT]
+    outputs = [signal for signal in signals if signal.direction is Direction.OUTPUT]
+    addons = addons_for(model)
+
+    parameter_lines = [
+        _sync_write(signal, f"instance->{instance_member(signal)}")
+        for signal in parameters
+    ] or ["    (void)instance;", "    (void)runtime;"]
+    input_lines = [
+        _sync_write(signal, f"instance->{instance_member(signal)}")
+        for signal in inputs
+    ] or ["    (void)instance;", "    (void)runtime;"]
+    output_lines = [
+        _sync_read(signal, f"instance->{instance_member(signal)}")
+        for signal in outputs
+    ] or ["    (void)instance;", "    (void)runtime;"]
+    addon_lines = [
+        f"    instance->{addon_member(addon.name)} = "
+        "static_cast<int>(channel.queue_depth());"
+        for addon in addons
+    ] or ["    (void)instance;", "    (void)channel;"]
+
+    lines = [
+        _HEADER.rstrip("\n"),
+        f"// Model: {stem}",
+        "//",
+        "// Sync adapter between the pyfmi_interfaces FMI shell and interop's",
+        "// ModelRuntime. The shell owns the typed members and the FMI entry",
+        "// points; the runtime owns the codec; Channel owns the transports.",
+        "#include <memory>",
+        "#include <new>",
+        "",
+        '#include "pyfmi_interop/runtime/channel.hpp"',
+        '#include "pyfmi_interop/runtime/model_runtime.hpp"',
+        "",
+        f'#include "{stem}_hooks.h"',
+        "",
+        "namespace {",
+        "",
+        "using pyfmi_interop::Channel;",
+        "using pyfmi_interop::ModelRuntime;",
+        "",
+        "struct ModelState {",
+        "    std::unique_ptr<ModelRuntime> runtime;",
+        "    std::unique_ptr<Channel> channel;",
+        "};",
+        "",
+        f"ModelState* model_state({stem}_Instance* instance) {{",
+        "    return static_cast<ModelState*>(instance->user_data);",
+        "}",
+        "",
+        f"const char* model_instance_name(const {stem}_RuntimeContext* context) {{",
+        "    return context->instance_name != nullptr ? context->instance_name",
+        f'                                             : "{stem}";',
+        "}",
+        "",
+        f"fmi2Status sync_parameters({stem}_Instance* instance, "
+        "ModelRuntime& runtime) {",
+        *parameter_lines,
+        "    return fmi2OK;",
+        "}",
+        "",
+        f"fmi2Status sync_inputs({stem}_Instance* instance, "
+        "ModelRuntime& runtime) {",
+        *input_lines,
+        "    return fmi2OK;",
+        "}",
+        "",
+        f"fmi2Status sync_outputs({stem}_Instance* instance, "
+        "ModelRuntime& runtime) {",
+        *output_lines,
+        "    return fmi2OK;",
+        "}",
+        "",
+        f"void write_addons({stem}_Instance* instance, const Channel& channel) {{",
+        *addon_lines,
+        "}",
+        "",
+        "}  // namespace",
+        "",
+        'extern "C" {',
+        "",
+        f"fmi2Status {stem}_model_initialize({stem}_Instance* instance) {{",
+        "    if (instance == nullptr) {",
+        "        return fmi2Error;",
+        "    }",
+        f"    {stem}_RuntimeContext* context = {stem}_context(instance);",
+        "    if (context == nullptr) {",
+        "        return fmi2Error;",
+        "    }",
+        "    ModelState* state = model_state(instance);",
+        "    if (state == nullptr) {",
+        "        state = new (std::nothrow) ModelState();",
+        "        if (state == nullptr) {",
+        "            return fmi2Error;",
+        "        }",
+        "        instance->user_data = state;",
+        "    }",
+        "    if (!state->runtime) {",
+        "        state->runtime.reset(pyfmi_interop_create_model());",
+        "        if (!state->runtime) {",
+        "            return fmi2Error;",
+        "        }",
+        "    }",
+        "    if (!state->channel) {",
+        "        pyfmi_interop::WireModelCodec* codec = "
+        "state->runtime->wire_codec();",
+        "        if (codec != nullptr) {",
+        "            state->channel.reset(new (std::nothrow) Channel(",
+        "                *state->runtime, *codec, context->callbacks,",
+        "                model_instance_name(context)));",
+        "        } else {",
+        "            state->channel.reset(new (std::nothrow) Channel(",
+        "                *state->runtime, context->callbacks,",
+        "                model_instance_name(context)));",
+        "        }",
+        "        if (!state->channel) {",
+        "            return fmi2Error;",
+        "        }",
+        "    }",
+        "    if (sync_parameters(instance, *state->runtime) != fmi2OK) {",
+        "        return fmi2Error;",
+        "    }",
+        "    return state->channel->initialize();",
+        "}",
+        "",
+        f"fmi2Status {stem}_model_do_step(",
+        f"    {stem}_Instance* instance, fmi2Real current_communication_point,",
+        "    fmi2Real communication_step_size) {",
+        "    if (instance == nullptr) {",
+        "        return fmi2Error;",
+        "    }",
+        f"    {stem}_RuntimeContext* context = {stem}_context(instance);",
+        "    ModelState* state = model_state(instance);",
+        "    if (context == nullptr || state == nullptr || !state->runtime ||",
+        "        !state->channel) {",
+        "        return fmi2Error;",
+        "    }",
+        "    if (sync_inputs(instance, *state->runtime) != fmi2OK) {",
+        "        return fmi2Error;",
+        "    }",
+        "    const fmi2Status status = state->channel->step(",
+        "        current_communication_point, communication_step_size,",
+        f"        context->value_set, {stem}_VrCount);",
+        "    if (status != fmi2OK) {",
+        "        return status;",
+        "    }",
+        "    if (sync_outputs(instance, *state->runtime) != fmi2OK) {",
+        "        return fmi2Error;",
+        "    }",
+        "    write_addons(instance, *state->channel);",
+        "    return fmi2OK;",
+        "}",
+        "",
+        f"fmi2Status {stem}_model_terminate({stem}_Instance* instance) {{",
+        "    if (instance == nullptr) {",
+        "        return fmi2Error;",
+        "    }",
+        "    ModelState* state = model_state(instance);",
+        "    if (state != nullptr && state->channel) {",
+        "        state->channel->terminate();",
+        "    }",
+        "    return fmi2OK;",
+        "}",
+        "",
+        f"fmi2Status {stem}_model_reset({stem}_Instance* instance) {{",
+        "    if (instance == nullptr) {",
+        "        return fmi2Error;",
+        "    }",
+        "    ModelState* state = model_state(instance);",
+        "    if (state != nullptr) {",
+        "        if (state->runtime) {",
+        "            state->runtime->reset();",
+        "        }",
+        "        if (state->channel) {",
+        "            state->channel->reset();",
+        "        }",
+        "    }",
+        "    return fmi2OK;",
+        "}",
+        "",
+        f"fmi2Status {stem}_model_free({stem}_Instance* instance) {{",
+        "    if (instance == nullptr) {",
+        "        return fmi2OK;",
+        "    }",
+        "    ModelState* state = model_state(instance);",
+        "    if (state != nullptr) {",
+        "        if (state->channel) {",
+        "            state->channel->free();",
+        "        }",
+        "        instance->user_data = nullptr;",
+        "        delete state;",
+        "    }",
+        "    return fmi2OK;",
+        "}",
+        "",
+        "}",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 _CMAKELISTS_PREFIX = "# Generated by pyfmi-interop. Do not edit by hand.\n"

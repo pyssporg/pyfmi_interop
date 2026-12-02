@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- FMI 2.0 `modelDescription.xml` is now produced through `pyfmi_interfaces`:
+  `core/interfaces_bridge.py` projects one interop model onto its single
+  component reduction, and `core/packaging.py` renders it lazily. The
+  `pyfmi-interfaces` release wheel is a direct-URL dependency; the hand-rolled
+  XML writer is gone, while the deterministic archive layout remains local.
 - One build path: IR JSON or `ModelSpec` plus `BuildConfig` emits one generated
   C++17 model, builds it, and packages an FMI 2.0 CoSimulation FMU. The former
   separate adapter module and its external FMI dependency are removed;
