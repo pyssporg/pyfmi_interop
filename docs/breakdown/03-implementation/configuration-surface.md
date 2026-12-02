@@ -2,8 +2,8 @@
 id: INFO-004
 type: info
 title: Configuration surface
-summary: The build-time, generated, and runtime settings available on each artifact, and which are FMI interface variables.
-date: 2026-12-01
+summary: The build-time and runtime settings the code exposes, and which of them are FMI interface variables.
+date: 2026-12-02
 status: current
 ---
 
@@ -15,40 +15,32 @@ The integrator choosing a build or deployment value uses this leaf to see every 
 
 ---
 
-Build inputs bake; runtime FMI variables are read at init.
-
-**Authored interface**
+One build path takes IR JSON or a `ModelSpec` plus `BuildConfig` and emits one generated C++17 model. A separate adapter artifact is gone: `role=adapter` composes the sender and receiver parts (`INFO-006`). One FMI facade, `src/runtime/src/fmi2_cs_api.cpp`, serves every artifact.
 
 | Surface | Fields |
 |---|---|
 | `ModelSpec` | `name`; `signals`; `step_size_s`; `realtime=True`; `interface`; `description`; `metadata`; `rate_groups`; `guid=uuid5(name)` |
-| `Signal` | `name`; `data_type` (`INFO-005`); `direction`; `rate_hz=base`; `unit`; `initial`; `capacity`; `value_reference` (wire); `fmi_value_reference` (declaration) |
+| `Signal` | `name`; `data_type` (`INFO-005`); `direction`; `rate_hz`; `unit`; `initial`; `capacity`; wire `value_reference`; FMI `fmi_value_reference` |
 
-**Build configuration** (`str`; `queue_capacity` int)
+`BuildConfig` has exactly the fields below; it has no channel-mode field and no name prefix.
 
 | Field | Default | Alternatives |
 |---|---|---|
 | `serialization` | `protobuf` | `packed`; `opaque` descriptor-only |
-| `role` | derived | `sender`/`receiver`/`adapter`/`none` |
-| `prefix` | `None` | adapter naming |
-| `queue` | `latest` | `fifo-drop-oldest`/`-newest`/`fifo-error` |
-| `queue_capacity` | `16` | `>=1` for FIFO |
+| `role` | derived from causality | `sender`/`receiver`/`adapter`/`none`; an override narrows only (`CP-009`) |
+| `queue` | `latest` | `fifo-drop-oldest`/`fifo-drop-newest`/`fifo-error` |
+| `queue_capacity` | `16` | `>=1` for a FIFO |
 | `fill` | `last-valid` | `null`/`start`/`error` |
-| CLI / adapter | `--serialization --role --mode --queue --queue-capacity --fill` | adapter: `component serialization role prefix mode` |
 
-**Runtime FMI parameters — interop** (parameter/fixed, locked)
+The CLI exposes `--serialization`, `--role`, `--queue`, `--queue-capacity`, and `--fill`; there is no channel-mode flag.
 
-| Parameter | VR | Type | Variability | Meaning |
-|---|---|---|---|
-| `transport` | declared/next | String | fixed | carrier; `loopback`/`udp`/`tcp`/`unix`/`zmq`; required |
-| `local_address` | declared/next | String | fixed | bind endpoint |
-| `peer_address` | declared/next | String | fixed | connect endpoint |
-| `failure_strategy` | declared/next | String | fixed | `best-effort` default; `strict` |
+Every artifact exposes the same four runtime FMI parameters, `causality="parameter"` and `variability="fixed"`, reused when the interface declares them and appended otherwise (`CP-010`, `CP-015`):
 
-Reused if declared; else appended after interface signals.
+| Parameter | Type | Meaning |
+|---|---|---|
+| `transport` | String | carrier; required for a non-`none` role |
+| `local_address` | String | bind endpoint |
+| `peer_address` | String | connect endpoint |
+| `failure_strategy` | String | `best-effort` default; `strict` |
 
-`queue_depth` is a declared-or-appended addon output (`CP-013`).
-
-**Interface membership**
-
-All five append only when missing; the adapter omits them (`IMP-016`) and lacks queue/fill (`IMP-020`).
+`queue_depth` is a declared-or-appended addon output, never a parameter (`CP-013`).

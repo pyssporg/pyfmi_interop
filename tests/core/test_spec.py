@@ -25,24 +25,47 @@ def test_guid_defaults_to_the_deterministic_name_derivative():
     assert _spec().guid == deterministic_guid("demo")
 
 
-def test_to_model_carries_role_serialization_and_mode_from_the_config():
-    config = BuildConfig(serialization="packed", role="receiver", mode="fan-in")
+def test_to_model_carries_role_serialization_and_delivery_from_the_config():
+    config = BuildConfig(
+        serialization="packed",
+        role="receiver",
+        queue="fifo-drop-oldest",
+        queue_capacity=4,
+        fill="start",
+    )
 
     model = _spec().to_model(config)
 
     assert model.role == "receiver"
     assert model.serialization == "packed"
-    assert model.mode == "fan-in"
+    assert model.queue == "fifo-drop-oldest"
+    assert model.queue_capacity == 4
+    assert model.fill == "start"
     assert model.guid == deterministic_guid("demo")
     assert model.name == "demo"
     assert model.step_size_s == 0.001
 
 
-def test_mode_defaults_to_fan_out_and_rejects_unknown_values():
-    assert BuildConfig().mode == "fan-out"
-    assert _spec().to_model().mode == "fan-out"
-    with pytest.raises(ValueError, match="unknown channel mode"):
-        BuildConfig(mode="broadcast")
+def test_build_config_has_delivery_defaults_and_no_channel_mode():
+    config = BuildConfig()
+
+    assert config.serialization == "protobuf"
+    assert config.role is None
+    assert config.queue == "latest"
+    assert config.queue_capacity == 16
+    assert config.fill == "last-valid"
+    assert not hasattr(config, "mode")
+    assert not hasattr(config, "prefix")
+    assert not hasattr(_spec().to_model(), "mode")
+
+
+def test_build_config_rejects_unknown_delivery_values():
+    with pytest.raises(ValueError, match="unknown queue strategy"):
+        BuildConfig(queue="broadcast")
+    with pytest.raises(ValueError, match="unknown fill strategy"):
+        BuildConfig(fill="broadcast")
+    with pytest.raises(ValueError, match="queue_capacity must be >= 1"):
+        BuildConfig(queue="fifo-error", queue_capacity=0)
 
 
 def test_empty_name_is_rejected_by_validation():

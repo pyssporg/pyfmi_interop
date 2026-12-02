@@ -18,5 +18,6 @@ summary: The public build/runtime interface, the data/channel/transport/delivery
 - **CP-013** [Addon outputs](addon-outputs.md) — Generated FMUs carry off-wire addon outputs; each reuses a declared output or takes the next free value reference.
 - **CP-014** [Failure handling](failure-handling.md) — Build failures and runtime transport, wire, step, and policy errors a generated FMU exposes, classified fatal or recoverable.
 - **CP-015** [Failure strategy](failure-strategy.md) — One runtime failure_strategy parameter selects best-effort or strict behavior per runtime error class.
+- **INFO-006** [Channel composition](channel-composition.md) — Role selects the same sender and receiver parts; an adapter is both, not a third channel implementation.
 - [Product use cases](use-cases/INDEX.md) — The integrator scenarios a generated model serves.
 <!-- pb:index:end -->

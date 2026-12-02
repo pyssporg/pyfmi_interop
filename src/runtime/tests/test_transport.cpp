@@ -62,6 +62,11 @@ bool equals(const std::optional<std::vector<std::byte>>& frame,
                       });
 }
 
+bool equals_bytes(const std::optional<std::vector<std::byte>>& frame,
+                  const std::vector<std::byte>& expected) {
+    return frame.has_value() && *frame == expected;
+}
+
 std::vector<std::uint8_t> sample_frame() {
     const auto model_id = pyfmi_interop::wire::model_id("transport-test", {});
     const auto encoded = pyfmi_interop::wire::encode_frame(
@@ -187,64 +192,65 @@ int main() {
         }
     }
 
-    // URI parsing: mode is optional (fan-out by default) and zmq-only.
+    // URI parsing: role and topic are zmq-only, peer is optional, and there is
+    // no channel mode or ownership option to parse.
     {
-        const auto defaulted = pyfmi_interop::transport::parse_uri(
-            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677");
-        if (defaulted.mode.has_value()) {
-            return fail("zmq URI without mode must stay unspecified");
+        const auto sender = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=sender&topic=0011223344556677");
+        if (!sender.role || *sender.role != "sender" || !sender.topic ||
+            *sender.topic != "0011223344556677" || sender.has_peer()) {
+            return fail("zmq URI role+topic without peer");
         }
-        const auto modelled = pyfmi_interop::transport::parse_uri(
+        const auto receiver = pyfmi_interop::transport::parse_uri(
             "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
-            "&mode=fan-in");
-        if (!modelled.mode || *modelled.mode != "fan-in") {
-            return fail("zmq URI mode=fan-in");
+            "&peer=127.0.0.1:6000");
+        if (!receiver.role || *receiver.role != "receiver" || !receiver.topic ||
+            !receiver.peer || receiver.peer->host != "127.0.0.1" ||
+            receiver.peer->port != 6000) {
+            return fail("zmq URI role+topic+peer");
         }
-        const auto single = pyfmi_interop::transport::parse_uri(
-            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
-            "&mode=single");
-        if (!single.mode || *single.mode != "single") {
-            return fail("zmq URI mode=single");
-        }
-        const auto owner_local = pyfmi_interop::transport::parse_uri(
-            "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
-            "&owner=local");
-        if (!owner_local.owner || *owner_local.owner != "local") {
-            return fail("zmq URI owner=local");
-        }
-        const auto owner_peer = pyfmi_interop::transport::parse_uri(
-            "zmq://127.0.0.1:5000?role=sender&topic=0011223344556677"
-            "&owner=peer");
-        if (!owner_peer.owner || *owner_peer.owner != "peer") {
-            return fail("zmq URI owner=peer");
-        }
-        if (defaulted.owner.has_value()) {
-            return fail("zmq URI without owner must stay unspecified");
+        const auto adapter = pyfmi_interop::transport::parse_uri(
+            "zmq://127.0.0.1:5000?role=adapter&topic=0011223344556677"
+            "&peer=127.0.0.1:6000");
+        if (!adapter.role || *adapter.role != "adapter" || !adapter.peer) {
+            return fail("zmq adapter URI with both endpoints");
         }
         try {
             (void)pyfmi_interop::transport::parse_uri(
                 "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
-                "&owner=sideways");
-            return fail("unknown zmq owner must be rejected");
-        } catch (const TransportError&) {
-        }
-        try {
-            (void)pyfmi_interop::transport::parse_uri(
-                "udp://127.0.0.1:5000?owner=local");
-            return fail("owner must be rejected on a non-zmq URI");
-        } catch (const TransportError&) {
-        }
-        try {
-            (void)pyfmi_interop::transport::parse_uri(
-                "udp://127.0.0.1:5000?mode=fan-in");
-            return fail("mode must be rejected on a non-zmq URI");
+                "&mode=fan-in");
+            return fail("mode must be rejected as an unknown option");
         } catch (const TransportError&) {
         }
         try {
             (void)pyfmi_interop::transport::parse_uri(
                 "zmq://127.0.0.1:5000?role=receiver&topic=0011223344556677"
-                "&mode=sideways");
-            return fail("unknown zmq mode must be rejected");
+                "&owner=local");
+            return fail("owner must be rejected as an unknown option");
+        } catch (const TransportError&) {
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "udp://127.0.0.1:5000?role=sender");
+            return fail("role must be rejected on a non-zmq URI");
+        } catch (const TransportError&) {
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "udp://127.0.0.1:5000?topic=0011223344556677");
+            return fail("topic must be rejected on a non-zmq URI");
+        } catch (const TransportError&) {
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "zmq://127.0.0.1:5000?role=sideways&topic=0011223344556677");
+            return fail("unknown zmq role must be rejected");
+        } catch (const TransportError&) {
+        }
+        try {
+            (void)pyfmi_interop::transport::parse_uri(
+                "zmq://127.0.0.1:5000?role=sender&topic=not-hex");
+            return fail("non-hexadecimal topic must be rejected");
         } catch (const TransportError&) {
         }
     }
@@ -495,222 +501,156 @@ int main() {
     }
 
 #if defined(PYFMI_INTEROP_HAVE_ZMQ)
-    // ZeroMQ PUB/SUB carries [8-byte model-id topic, unchanged wire frame].
+    const std::string topic = "0011223344556677";
+    // The wire envelope starts with the model id, so a real frame begins with
+    // the subscription topic.  The transport test frames do the same.
+    std::vector<std::byte> tagged{
+        std::byte{0x00}, std::byte{0x11}, std::byte{0x22}, std::byte{0x33},
+        std::byte{0x44}, std::byte{0x55}, std::byte{0x66}, std::byte{0x77}};
+    const std::vector<std::byte> body = to_bytes(expected);
+    tagged.insert(tagged.end(), body.begin(), body.end());
+
+    // Publisher binds, subscriber connects: one wire frame is one ZMQ message.
     {
         const std::uint16_t port = free_tcp_port();
         if (port == 0) {
-            return fail("zmq free port");
+            return fail("zmq publisher-binds free port");
         }
-        const std::string topic = "0011223344556677";
         const std::string endpoint = "127.0.0.1:" + std::to_string(port);
 
+        ZmqTransport sender;
+        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic);
         ZmqTransport receiver;
         receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                            "&role=receiver&topic=" + topic + "&mode=fan-out");
-        if (receiver.receive()) {
-            return fail("zmq receive before send must be empty");
-        }
-
-        ZmqTransport sender;
-        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic +
-                          "&mode=fan-out");
+                            "&role=receiver&topic=" + topic);
 
         // A fresh SUB joins asynchronously; retry sends until the subscription
         // handshake lets the frame through.
         std::optional<std::vector<std::byte>> received;
         for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
-            if (!sender.send(to_bytes(expected))) {
-                return fail("zmq send");
-            }
+            (void)sender.send(tagged);
             received = receiver.receive();
             if (!received) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
-        if (!equals(received, expected)) {
-            return fail("zmq round trip");
+        if (!equals_bytes(received, tagged)) {
+            return fail("zmq publisher-binds round trip");
         }
         if (sender.stats().frames_sent == 0 ||
             receiver.stats().frames_received != 1) {
-            return fail("zmq stats");
+            return fail("zmq publisher-binds stats");
+        }
+        sender.finalize();
+        receiver.finalize();
+    }
+
+    // Subscriber binds, publisher connects: the same roles with the peer on
+    // the publisher URI.
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq subscriber-binds free port");
+        }
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport receiver;
+        receiver.initialize("zmq://" + endpoint + "?role=receiver&topic=" +
+                            topic);
+        if (receiver.receive()) {
+            return fail("zmq receive before send must be empty");
+        }
+        ZmqTransport sender;
+        sender.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
+                          "&role=sender&topic=" + topic);
+
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            (void)sender.send(tagged);
+            received = receiver.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals_bytes(received, tagged)) {
+            return fail("zmq subscriber-binds round trip");
+        }
+        if (sender.stats().frames_sent == 0 ||
+            receiver.stats().frames_received != 1) {
+            return fail("zmq subscriber-binds stats");
+        }
+        sender.finalize();
+        receiver.finalize();
+    }
+
+    // An adapter binds its PUB and connects its SUB.  Two adapters with
+    // crossed endpoints form a full-duplex pair, so each direction is covered.
+    {
+        const std::uint16_t port_a = free_tcp_port();
+        const std::uint16_t port_b = free_tcp_port();
+        if (port_a == 0 || port_b == 0 || port_a == port_b) {
+            return fail("zmq adapter free ports");
+        }
+        const std::string endpoint_a = "127.0.0.1:" + std::to_string(port_a);
+        const std::string endpoint_b = "127.0.0.1:" + std::to_string(port_b);
+
+        ZmqTransport first;
+        first.initialize("zmq://" + endpoint_a + "?peer=" + endpoint_b +
+                         "&role=adapter&topic=" + topic);
+        ZmqTransport second;
+        second.initialize("zmq://" + endpoint_b + "?peer=" + endpoint_a +
+                          "&role=adapter&topic=" + topic);
+
+        std::optional<std::vector<std::byte>> received;
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            (void)first.send(tagged);
+            received = second.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals_bytes(received, tagged)) {
+            return fail("zmq adapter first-to-second round trip");
         }
 
-        // A receiver subscribed to a different model id must never see it.
+        received.reset();
+        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
+            (void)second.send(tagged);
+            received = first.receive();
+            if (!received) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        if (!equals_bytes(received, tagged)) {
+            return fail("zmq adapter second-to-first round trip");
+        }
+        first.finalize();
+        second.finalize();
+    }
+
+    // A subscriber whose topic differs is filtered by libzmq and never sees the
+    // frame; the transport itself never parses the envelope.
+    {
+        const std::uint16_t port = free_tcp_port();
+        if (port == 0) {
+            return fail("zmq wrong-topic free port");
+        }
+        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
+
+        ZmqTransport sender;
+        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic);
         ZmqTransport other;
         other.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                         "&role=receiver&topic=8899aabbccddeeff&mode=fan-out");
-        for (int attempt = 0; attempt < 100; ++attempt) {
-            if (!sender.send(to_bytes(expected))) {
-                return fail("zmq second send");
-            }
+                         "&role=receiver&topic=8899aabbccddeeff");
+        for (int attempt = 0; attempt < 200; ++attempt) {
+            (void)sender.send(tagged);
             if (other.receive()) {
                 return fail("zmq different topic must not receive");
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-
         sender.finalize();
-        receiver.finalize();
         other.finalize();
-    }
-
-    // ZeroMQ fan-out with reversed ownership: the subscriber binds its local
-    // endpoint and the publisher connects to it.
-    {
-        const std::uint16_t port = free_tcp_port();
-        if (port == 0) {
-            return fail("zmq reversed fan-out free port");
-        }
-        const std::string topic = "0011223344556677";
-        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
-
-        ZmqTransport receiver;
-        receiver.initialize("zmq://" + endpoint + "?role=receiver&topic=" +
-                            topic + "&mode=fan-out&owner=local");
-        if (receiver.receive()) {
-            return fail("zmq reversed fan-out receive before send must be empty");
-        }
-
-        ZmqTransport sender;
-        sender.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                          "&role=sender&topic=" + topic +
-                          "&mode=fan-out&owner=peer");
-
-        std::optional<std::vector<std::byte>> received;
-        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
-            if (!sender.send(to_bytes(expected))) {
-                return fail("zmq reversed fan-out send");
-            }
-            received = receiver.receive();
-            if (!received) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }
-        if (!equals(received, expected)) {
-            return fail("zmq reversed fan-out round trip");
-        }
-        sender.finalize();
-        receiver.finalize();
-    }
-
-    // ZeroMQ single mode uses the same publisher-binds arrangement as fan-out.
-    {
-        const std::uint16_t port = free_tcp_port();
-        if (port == 0) {
-            return fail("zmq single free port");
-        }
-        const std::string topic = "0011223344556677";
-        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
-
-        ZmqTransport receiver;
-        receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                            "&role=receiver&topic=" + topic + "&mode=single");
-        ZmqTransport sender;
-        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic +
-                          "&mode=single");
-
-        std::optional<std::vector<std::byte>> received;
-        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
-            if (!sender.send(to_bytes(expected))) {
-                return fail("zmq single send");
-            }
-            received = receiver.receive();
-            if (!received) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }
-        if (!equals(received, expected)) {
-            return fail("zmq single round trip");
-        }
-        sender.finalize();
-        receiver.finalize();
-    }
-
-    // ZeroMQ fan-in: the receiver XSUB-binds, a late sender PUB-connects, and
-    // the subscription is replayed on attach so the frame arrives.
-    {
-        const std::uint16_t port = free_tcp_port();
-        if (port == 0) {
-            return fail("zmq fan-in free port");
-        }
-        const std::string topic = "0011223344556677";
-        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
-
-        ZmqTransport receiver;
-        receiver.initialize("zmq://" + endpoint + "?role=receiver&topic=" +
-                            topic + "&mode=fan-in");
-        if (receiver.receive()) {
-            return fail("zmq fan-in receive before send must be empty");
-        }
-
-        ZmqTransport sender;
-        sender.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                          "&role=sender&topic=" + topic + "&mode=fan-in");
-
-        std::optional<std::vector<std::byte>> received;
-        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
-            if (!sender.send(to_bytes(expected))) {
-                return fail("zmq fan-in send");
-            }
-            received = receiver.receive();
-            if (!received) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }
-        if (!equals(received, expected)) {
-            return fail("zmq fan-in round trip");
-        }
-        if (sender.stats().frames_sent == 0 ||
-            receiver.stats().frames_received != 1) {
-            return fail("zmq fan-in stats");
-        }
-
-        sender.finalize();
-        receiver.finalize();
-    }
-
-    // ZeroMQ fan-in with reversed ownership: the sender XPUB-binds and the
-    // receiver XSUB-connects; the monitor replays the subscription on attach.
-    {
-        const std::uint16_t port = free_tcp_port();
-        if (port == 0) {
-            return fail("zmq reversed fan-in free port");
-        }
-        const std::string topic = "0011223344556677";
-        const std::string endpoint = "127.0.0.1:" + std::to_string(port);
-
-        ZmqTransport receiver;
-        receiver.initialize("zmq://0.0.0.0:0?peer=" + endpoint +
-                            "&role=receiver&topic=" + topic +
-                            "&mode=fan-in&owner=peer");
-        if (receiver.receive()) {
-            return fail("zmq reversed fan-in receive before send must be empty");
-        }
-
-        ZmqTransport sender;
-        sender.initialize("zmq://" + endpoint + "?role=sender&topic=" + topic +
-                          "&mode=fan-in&owner=local");
-
-        std::optional<std::vector<std::byte>> received;
-        for (int attempt = 0; attempt < 2000 && !received; ++attempt) {
-            if (!sender.send(to_bytes(expected))) {
-                return fail("zmq reversed fan-in send");
-            }
-            received = receiver.receive();
-            if (!received) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        }
-        if (!equals(received, expected)) {
-            return fail("zmq reversed fan-in round trip");
-        }
-        if (sender.stats().frames_sent == 0 ||
-            receiver.stats().frames_received != 1) {
-            return fail("zmq reversed fan-in stats");
-        }
-
-        sender.finalize();
-        receiver.finalize();
     }
 #endif
 

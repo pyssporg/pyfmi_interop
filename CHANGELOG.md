@@ -7,31 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `BuildConfig.mode` selects the channel arrangement baked into each artifact:
-  `fan-out` (default) or `fan-in`. The `zmq` URI carries `mode=fan-out|fan-in`
-  alongside `role` and `topic`.
-
 ### Changed
 
-- The C++ `zmq` backend implements `fan-in`: the sender PUB-connects and the
-  receiver XSUB-binds and resends its subscription on connect. Both modes stay
-  best-effort.
-- `wire.json` no longer carries `role`; role, mode, and topic are channel
-  metadata, not wire fields.
+- One build path: IR JSON or `ModelSpec` plus `BuildConfig` emits one generated
+  C++17 model, builds it, and packages an FMI 2.0 CoSimulation FMU. The former
+  separate adapter module and its external FMI dependency are removed;
+  `role=adapter` is the sender and receiver composition of the same runtime
+  with one FMI facade.
+- `BuildConfig` no longer carries a channel-topology field or a name prefix:
+  `serialization`, `role`, `queue`, `queue_capacity`, and `fill` remain. Role
+  still derives from causality and an override narrows only.
+- Wire version 3: a 56-byte little-endian envelope with the derived model id
+  first as the ZMQ subscription topic, magic `PFMI`, version 3, header size 56,
+  instance, sequence, timestamp, payload length and CRC, payload format, flags,
+  reserved, and header CRC over `[0, 52)`.
+- ZMQ is single-frame PUB/SUB: the SUB filter is the leading 8-byte model id,
+  `local_address` binds and `peer_address` connects, and the adapter uses both.
+  There is no multipart topic frame, XSUB/XPUB, or monitor path.
+- Queue, fill, failure strategy, and the `queue_depth` addon are implemented in
+  the single FMI facade for sender, receiver, and adapter.
 
 ### Removed
 
-- Breaking: the FMU parameter `bind_address` is now `local_address`. The public
-  parameter name no longer exposes the old spelling; `peer_address` is unchanged.
+- Breaking: the FMU parameter `bind_address` is now `local_address`; the public
+  parameter name no longer exposes the old spelling, and `peer_address` is
+  unchanged.
 - The Python runtime client (`pyfmi_interop.transport`, `zmq_reference`) is
   gone. The runtime interface is the generated FMU and its parameters, Python
   is build-time only, and the top-level exports shrink to the build contract.
 - Breaking: the `psysml2` artifact marker is gone. `FMI_LAYER` is no longer
   exported, `fmi_layer` is no longer written to `model.json` or `wire.json`,
-  and `load_adapter_model` no longer rejects files that lack it. The unused
-  `sysml` pytest marker is also removed.
+  and old adapter manifests load without it. The unused `sysml` pytest marker
+  is also removed.
 
 ## [0.7.0] - 2026-11-24
 
@@ -42,9 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter, and the FMU. SysML ingestion, the parse-once `ParsedModel`
   hand-off, export selection, package includes, and the `PyfmiInterop`
   vocabulary moved to `pyfmi-sysml`.
-- `pyfmi-interfaces` is a normal runtime dependency and supplies the adapter's
-  FMI layer. One FMI facade per artifact, and `generate_model` no longer takes
-  `fmi_layer`.
+- The adapter's FMI interface, headers, and model description came from a
+  shared interface package. One FMI facade per artifact, and `generate_model` no
+  longer takes `fmi_layer`.
 - The Python layer is a SysML-free `core/` (`spec`, IR, timing, wire,
   serialization, codegen, builder, packaging, `compile_model`); the adapter
   model moved verbatim to `pyfmi_interop.core.adapter` and is exported from
@@ -55,17 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `transport/` is `src/transport/`, and the vendored FMI headers are
   `3rd_party/fmi2/`. Examples are in `examples/core/` and tests in
   `tests/core/`; the default gate is `pytest -m "not sysml"`.
-- The adapter asks `pyfmi_interfaces` for a model description with
-  `include_default_experiment=False`; no XML post-processing strips it.
-  `adapter_model.py` uses the shared type map and string capacity instead of a
-  second copy.
+- The adapter asked that shared package for a model description with
+  `include_default_experiment=False`; no XML post-processing stripped it. The
+  shared type map and string capacity replaced a second copy.
 
 ### Added
 
 - Public adapter API in `pyfmi_interop.core`: `write_adapter_tree` writes the
-  complete tree, `require_fmi_layer` returns the emitter set, `select_component`
-  delegates to `pyfmi_interfaces.core.select_component`, and `FMI_LAYER` names
-  the manifest marker.
+  complete tree, `require_fmi_layer` returns the emitter set, and
+  `select_component` delegates to the shared interface package. `FMI_LAYER`
+  names the manifest marker.
 - `core/attributes.py` owns timing spelling, period and step precedence, the
   1 kHz default, the FMI type and causality maps, string capacity, identifier
   sanitizing and signal projection, from plain values only.

@@ -76,11 +76,6 @@ struct SignalDescriptor {
 // generated model reports its role through wire_codec().
 enum class TransportRole { None, Sender, Receiver, Adapter };
 
-// Channel topology baked into one artifact.  Single is one-to-one, FanOut is
-// one-to-many, FanIn is many-to-one.  Ownership is separate: FanOut and Single
-// bind the publisher side; FanIn binds the receiver side.
-enum class ChannelMode { Single, FanOut, FanIn };
-
 // Receiver delivery path.  Latest replaces outputs with the newest frame;
 // the FIFO variants queue frames and apply one oldest frame per step.
 enum class QueueStrategy { Latest, FifoDropOldest, FifoDropNewest, FifoError };
@@ -99,10 +94,6 @@ public:
     virtual ~WireModelCodec() = default;
 
     virtual TransportRole transport_role() const = 0;
-
-    // Channel topology baked into the generated model.  The default keeps
-    // out-of-tree codecs compiling and preserves the historical fan-out path.
-    virtual ChannelMode channel_mode() const noexcept { return ChannelMode::FanOut; }
 
     // Build-time receiver delivery policy.  The facade owns the queue; the
     // codec only reports what the artifact was built for.

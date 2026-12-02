@@ -222,10 +222,12 @@ def test_runtime_and_model_resources(tmp_path):
     assert runtime["binary"].endswith(f"demo_model{platform_library_extension()}")
     assert runtime["serialization"] == "protobuf"
     assert runtime["format_id"] == 1
-    assert runtime["mode"] == "fan-out"
+    assert runtime["role"] == "adapter"
+    assert "mode" not in runtime
     assert "adapters" not in runtime
     assert model["name"] == "demo_model"
-    assert model["mode"] == "fan-out"
+    assert model["role"] == "adapter"
+    assert "mode" not in model
 
 
 def test_transport_json_documents_the_parameter_contract(tmp_path):
@@ -239,6 +241,16 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
         transport = json.loads(archive.read("resources/transport.json"))
         packed_model = json.loads(archive.read("resources/model.json"))
 
+    assert set(transport) == {
+        "configuration",
+        "required",
+        "optional",
+        "schemes",
+        "parameter_keys",
+        "role",
+        "topic",
+        "uri_examples",
+    }
     assert transport["configuration"] == "parameter"
     assert transport["required"] == ["transport"]
     assert transport["optional"] == ["local_address", "peer_address"]
@@ -251,7 +263,7 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
         "failure_strategy",
     ]
     assert transport["role"] == packed_model["role"]
-    assert transport["mode"] == "fan-out"
+    assert "mode" not in transport
     assert re.fullmatch(r"[0-9a-f]{16}", transport["topic"])
     assert transport["topic"] == wire.model_id(model).hex()
     assert "env" not in transport
@@ -260,36 +272,45 @@ def test_transport_json_documents_the_parameter_contract(tmp_path):
     assert transport["uri_examples"]
 
 
-def test_fan_in_transport_examples_bind_on_the_receiver(tmp_path):
-    model = replace(make_model(), mode="fan-in")
+def test_transport_examples_show_endpoint_ownership_not_a_mode(tmp_path):
+    model = make_model()
     model_dir = generate_model(model, tmp_path / "gen")
     library = tmp_path / "libdemo_model.so"
     library.write_bytes(b"\x7fELF fake runtime")
-    destination = package_fmu(model_dir, library, tmp_path / "fan_in.fmu", model=model)
+    destination = package_fmu(model_dir, library, tmp_path / "demo.fmu", model=model)
 
     with ZipFile(destination) as archive:
         transport = json.loads(archive.read("resources/transport.json"))
-        runtime = json.loads(archive.read("resources/runtime.json"))
 
-    assert runtime["mode"] == "fan-in"
-    assert transport["mode"] == "fan-in"
+    topic = transport["topic"]
     examples = transport["uri_examples"]
-    # The fan-in receiver is the convergence point and binds.
-    assert any(
-        example.startswith("zmq://")
-        and "role=receiver" in example
-        and "mode=fan-in" in example
-        and "peer=" not in example
-        for example in examples
-    )
-    # A fan-in sender connects to that receiver.
-    assert any(
-        example.startswith("zmq://")
-        and "role=sender" in example
-        and "peer=" in example
-        and "mode=fan-in" in example
-        for example in examples
-    )
+    assert examples[:5] == [
+        "loopback",
+        "udp://239.0.0.1:5000",
+        "tcp://127.0.0.1:5001",
+        "unix:///tmp/model.sock",
+        "unix://@model-name",
+    ]
+    zmq_examples = examples[5:]
+    assert zmq_examples == [
+        f"zmq://127.0.0.1:5555?role=sender&topic={topic}",
+        f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}",
+        f"zmq://127.0.0.1:5555?role=receiver&topic={topic}",
+        f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}",
+        f"zmq://127.0.0.1:5556?peer=127.0.0.1:5555&role=adapter&topic={topic}",
+    ]
+    # The sender without a peer binds; the receiver with a peer connects.
+    assert "peer=" not in zmq_examples[0]
+    assert "peer=" in zmq_examples[1]
+    # The receiver without a peer binds; the sender with a peer connects.
+    assert "peer=" not in zmq_examples[2]
+    assert "peer=" in zmq_examples[3]
+    # The adapter binds its local endpoint and connects its peer endpoint.
+    assert "peer=" in zmq_examples[4]
+    assert "127.0.0.1:5556?" in zmq_examples[4]
+    for example in examples:
+        assert "mode=" not in example
+        assert "owner=" not in example
 
 
 def test_packed_fmu_ships_only_its_own_schema(tmp_path):

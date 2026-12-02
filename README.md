@@ -11,7 +11,7 @@ model it carries.
 ```text
 Interface specification (IR JSON / ModelSpec)
         ▼
-BuildConfig — data, channel, and delivery choices
+BuildConfig — data, role, and delivery choices
         │  core/codegen/ — typed signals, model id, user_step, factory
         ▼
 Generated C++17 model + per-model CMakeLists.txt
@@ -23,22 +23,21 @@ Static runtime + model library
 FMI 2.0 CoSimulation .fmu
 ```
 
-Each frame has a 56-byte header carrying the length, CRC32, and payload-format
-fields, followed by a caller-defined, protobuf, or packed payload. The wire
-model id is derived from the wire interface and becomes the ZeroMQ topic.
+There is one build path and one FMI facade (`src/runtime/src/fmi2_cs_api.cpp`).
+`role=adapter` is the sender and receiver parts of the same runtime, not a second
+artifact or a second facade. Each frame has a 56-byte header whose first eight
+bytes are the derived model id, followed by magic, version, lengths, CRCs, and
+the payload-format tag; the model id becomes the ZeroMQ topic.
 
 The Python layer is SysML-free and lives in `core/`. It holds `spec.py`
 (`ModelSpec`, `BuildConfig`), `ir.py`, `timing.py`, `attributes.py`, `roles.py`
-(role derivation), `channel.py` (channel modes), `delivery.py` (queue and
-fill), `addons.py`, `wire/`,
-`serialization/`, `codegen/`, `builder.py`, `packaging.py`, `pipeline.py`, and
-`adapter.py` (the adapter model and its `pyfmi_interfaces` FMI layer); `cli.py`
-sits at the package root. `core/serialization/` is the payload seam: `protobuf`
-(canonical) and `packed` (deterministic little-endian, dependency-free);
-`opaque` is a known backend that emits only `wire.json` and no codec, and is
-unsupported for a runtime wire role. Unknown names fail. The old module paths
-remain as re-export-only compatibility facades. SysML ingestion and the
-parse-once adapter flow live in `pyfmi_sysml`.
+(role derivation), `delivery.py` (queue and fill), `addons.py`, `runtime_parameters.py`,
+`wire/`, `serialization/`, `codegen/`, `builder.py`, `packaging.py`, and
+`pipeline.py`; `cli.py` sits at the package root. `core/serialization/` is the
+payload seam: `protobuf` (canonical) and `packed` (deterministic little-endian,
+dependency-free); `opaque` is a known backend that emits only `wire.json` and no
+codec, and is unsupported for a runtime wire role. Unknown names fail. SysML
+ingestion lives in `pyfmi_sysml`.
 
 The C++ layer in `src/runtime/` owns the `ModelRuntime` interface, the fixed-step
 realtime scheduler, the wire codec, the delivery decisions, and the types it
@@ -52,27 +51,24 @@ is the generated FMU and its parameters.
   unsupported.
 - `role` — `None` derives from causality, or narrows to `sender`, `receiver`,
   `adapter`, or `none`.
-- `prefix` — adapter naming override, ignored by the interop facade.
-- `mode` — `single`, `fan-out` (default), or `fan-in` (ZeroMQ only).
 - `queue` — `latest` (default), `fifo-drop-oldest`, `fifo-drop-newest`, or
   `fifo-error`.
 - `queue_capacity` — FIFO bound, default `16`.
 - `fill` — `last-valid` (default), `null`, `start`, or `error`.
 
-For ZMQ either side may own: supplying only `local_address` binds, supplying
-only `peer_address` connects; with both addresses the canonical arrangement is
-publisher-binds for `single`/`fan-out` and receiver-binds for `fan-in`. Mode is
-baked into each artifact, not selected at run time.
+Role is derived from causality: inputs only is a sender, outputs only a
+receiver, both an adapter, and parameters only `none`. An override may narrow the
+role, never widen it. Peer count and endpoints are deployment, not a build
+choice.
 
 Delivery is the receiver and sender policy baked into the artifact. A `latest`
 receiver applies the newest frame each step; a FIFO receiver applies one oldest
 frame per step and drops oldest, drops newest, or fails when full. A sender sends
 once per step. With no new frame or set-value call, `fill` decides the value:
 hold (`last-valid`), NaN/0/false/empty (`null`), the declared start (`start`), or
-a failed step (`error`). A queue receiver or adapter in the interop facade also
-exposes `queue_depth`; it is an off-wire addon appended after the runtime
-parameters, or reuses a declared output. Adapter interface parity is `IMP-016`;
-adapter queue/fill is `IMP-020`.
+a failed step (`error`). A queue receiver or adapter also exposes `queue_depth`;
+it is an off-wire addon appended after the runtime parameters, or reuses a
+declared output.
 
 FMI value references and wire fields are separate namespaces. FMI references are
 zero-based in declaration order with parameters included. The four runtime
@@ -81,14 +77,9 @@ over INPUT/OUTPUT signals in canonical name order, parameters excluded. The v3
 model id hashes the model name plus each wire signal's name, direction, FMI
 value reference, and type; it becomes the 16-hex ZMQ topic.
 
-`failure_strategy` is the one runtime policy parameter in the interop facade:
-`best-effort` (default) or `strict`. Both fatal and recoverable runtime classes
-are defined by the product contract; fatal classes always fail. The adapter path
-does not yet inject this parameter or the addon output (`IMP-016`).
-
-Each artifact owns one FMI facade: the core emits the interop facade, and the
-adapter takes its FMI interface, headers, and model description from
-`pyfmi_interfaces`. Both export the same `fmi2*` ABI, so they never share a binary.
+`failure_strategy` is the one runtime policy parameter: `best-effort` (default)
+or `strict`. It applies to every runtime error class; fatal classes always fail,
+and recoverable classes follow the selected strategy.
 
 ## Install
 
@@ -119,9 +110,8 @@ Both native archives must exist before the wheel is built. An editable install
 does not require them, but generated models have no runtime to link until
 `build/runtime/` holds the archives.
 
-`pyfmi-interfaces` is a runtime dependency: the adapter takes its FMI interface,
-headers, and model description from it. The package has no `[sysml]` extra and
-no SysML dependency.
+The package has no runtime dependency and no `[sysml]` extra. SysML ingestion is
+installed with `pyfmi-sysml` from its own checkout.
 
 ## Quickstart
 
@@ -136,24 +126,23 @@ The same pipeline starts from IR JSON through the CLI:
 ```bash
 pyfmi-interop transports
 pyfmi-interop serializations
-pyfmi-interop generate --model-json model.json --out build/model --mode fan-out
+pyfmi-interop generate --model-json model.json --out build/model
 pyfmi-interop build build/model
 ```
 
 A SysML v2 source is ingested by the separate `pyfmi_sysml` composition layer,
 which parses once, maps the reduction to a `ModelSpec`, and calls the interop
-generator and `generate_adapter`. See the `pyfmi_sysml` documentation and
-examples for the source-to-adapter chain.
+generator. See the `pyfmi_sysml` documentation and examples for the
+source-to-artifact chain.
 
 ## Composition layer
 
 `pyfmi_sysml` owns the SysML reader (`pycps_sysml`), the parser-free
 `Reduction` hand-off, export selection, the conditional `PyfmiInterop` include,
 `includes=` package roots, and the `pyfmi-sysml` command line. The interop
-`core/adapter.py` owns the adapter model, its wire and schema output, and its
-`pyfmi_interfaces` FMI layer. The interop surface itself never parses SysML and
-never re-resolves an export unit; the `pyfmi-interop` CLI consumes IR JSON only
-and has no `--sysml`, `--include`, or `--step-size` option.
+surface itself never parses SysML and never re-resolves an export unit; the
+`pyfmi-interop` CLI consumes IR JSON only and has no `--sysml`, `--include`, or
+`--step-size` option.
 
 Deployment parameters are initialization configuration: members are FMI
 `causality="parameter"`, `variability="fixed"`, and never wire fields. Runtime
@@ -166,11 +155,11 @@ behaviour belongs in `in` ports (FMI `causality="input"`), not parameters.
   Protobuf fields use the wire fields (`1..n` over INPUT/OUTPUT canonical name
   order); the packed layout concatenates signals in FMI value-reference order.
   `opaque` is known but unsupported for a generated backend; format `0` remains
-  the raw-byte tag. The schema carries a version and changes by version, never
-  in place.
-- **Framing (v2):** every message has a 56-byte header, CRC32 checks, and an
-  explicit `payload_format` tag (`0` opaque, `1` protobuf, `2` packed).
-  Framing is the only layer this repository defines beyond the payload.
+  the raw-byte tag.
+- **Framing (v3):** every message has a 56-byte header with the derived model id
+  first, CRC32 checks, and an explicit `payload_format` tag (`0` opaque,
+  `1` protobuf, `2` packed). Framing is the only layer this repository defines
+  beyond the payload.
 - **Model id:** the v3 digest covers the model name and every wire signal's
   name, direction, FMI value reference, and data type. Parameters are excluded;
   rates, units, capacities, and start values do not move it.
@@ -178,7 +167,8 @@ behaviour belongs in `in` ports (FMI `causality="input"`), not parameters.
   runtime end; both reproduce one set of conformance byte vectors, and the FMU
   is the only runtime interface.
 - **Non-goals:** protocol bindings, radio or medium models, time management,
-  mission coordination, the federation-endpoint role, and an adapter catalogue.
+  mission coordination, the federation-endpoint role, and a protocol-adapter
+  catalogue.
 
 ## Development
 

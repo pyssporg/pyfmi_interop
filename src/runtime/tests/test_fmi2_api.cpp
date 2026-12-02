@@ -19,7 +19,6 @@
 
 namespace {
 
-using pyfmi_interop::ChannelMode;
 using pyfmi_interop::DataType;
 using pyfmi_interop::Direction;
 using pyfmi_interop::FailureStrategy;
@@ -51,15 +50,12 @@ int fail(const char* message) {
 
 bool g_no_model = false;
 TransportRole g_role = TransportRole::None;
-ChannelMode g_mode = ChannelMode::FanOut;
 QueueStrategy g_queue_strategy = QueueStrategy::Latest;
 std::uint32_t g_queue_capacity = 0;
 FillStrategy g_fill_strategy = FillStrategy::LastValid;
 std::string g_model_name = "test";
 
 void set_no_model(bool enabled) { g_no_model = enabled; }
-
-void set_mode(ChannelMode mode) { g_mode = mode; }
 
 void set_queue(QueueStrategy strategy, std::uint32_t capacity) {
     g_queue_strategy = strategy;
@@ -342,8 +338,6 @@ public:
 
     TransportRole transport_role() const override { return g_role; }
 
-    ChannelMode channel_mode() const noexcept override { return g_mode; }
-
     QueueStrategy queue_strategy() const noexcept override { return g_queue_strategy; }
 
     std::uint32_t queue_capacity() const noexcept override {
@@ -440,7 +434,6 @@ private:
 
 struct Fixture {
     TransportRole role = TransportRole::None;
-    ChannelMode mode = ChannelMode::FanOut;
     const char* transport = nullptr;
     const char* local = nullptr;
     const char* peer = nullptr;
@@ -470,7 +463,6 @@ fmi2Component start_fixture(const Fixture& fixture,
                             const fmi2CallbackFunctions& callbacks,
                             const char* label) {
     g_role = fixture.role;
-    g_mode = fixture.mode;
     set_queue(fixture.queue, fixture.capacity);
     set_fill(fixture.fill);
     set_model_name(fixture.name);
@@ -773,37 +765,78 @@ int main() {
     }
     fmi2FreeInstance(component);
 
-    // Fan-in is a zmq-only channel mode; a non-zmq transport must be rejected
-    // at fmi2ExitInitializationMode, never silently treated as fan-out.
-    set_role("receiver");
-    set_mode(ChannelMode::FanIn);
-    g_last_log.clear();
-    component = fmi2Instantiate("fan-in-udp", fmi2CoSimulation, "guid",
-                                "file:///tmp", &callbacks, fmi2False, fmi2False);
-    if (component == nullptr) {
-        return fail("instantiate must accept a fan-in model");
+    // ZMQ endpoint ownership: a one-way role supplies exactly one of
+    // local_address (bind) or peer_address (connect); an adapter needs both.
+    auto expect_zmq_init_error = [&](const char* role, const char* local,
+                                     const char* peer, const char* fragment,
+                                     const char* label) -> bool {
+        set_role(role);
+        g_last_log.clear();
+        fmi2Component candidate =
+            fmi2Instantiate(label, fmi2CoSimulation, "guid", "file:///tmp",
+                            &callbacks, fmi2False, fmi2False);
+        if (candidate == nullptr) {
+            return false;
+        }
+        const bool parameters_set =
+            set_string_parameter(candidate, 8, "zmq") &&
+            set_string_parameter(candidate, 11, local) &&
+            set_string_parameter(candidate, 12, peer);
+        const bool exited =
+            parameters_set &&
+            fmi2SetupExperiment(candidate, fmi2False, 0.0, 0.0, fmi2False,
+                                0.0) == fmi2OK &&
+            fmi2EnterInitializationMode(candidate) == fmi2OK &&
+            fmi2ExitInitializationMode(candidate) == fmi2Error;
+        const bool logged = g_last_log.find(fragment) != std::string::npos;
+        fmi2FreeInstance(candidate);
+        return exited && logged;
+    };
+
+    if (!expect_zmq_init_error("sender", "127.0.0.1:7000", "127.0.0.1:7001",
+                               "exactly one", "zmq-one-way-both")) {
+        return fail("zmq one-way role with both endpoints must fail init");
     }
-    const fmi2String invalid_mode_value[] = {"udp"};
-    if (fmi2SetString(component, transport_vr, 1, invalid_mode_value) != fmi2OK) {
-        return fail("set transport parameter for the fan-in rejection test");
+    if (!expect_zmq_init_error("receiver", nullptr, nullptr,
+                               "required for transport 'zmq'",
+                               "zmq-one-way-neither")) {
+        return fail("zmq one-way role with no endpoint must fail init");
     }
-    if (fmi2SetupExperiment(component, fmi2False, 0.0, 0.0, fmi2False, 0.0) != fmi2OK ||
-        fmi2EnterInitializationMode(component) != fmi2OK ||
-        fmi2ExitInitializationMode(component) != fmi2Error) {
-        return fail("fan-in with a non-zmq transport must fail initialization");
+    if (!expect_zmq_init_error("adapter", "127.0.0.1:7000", nullptr,
+                               "requires both", "zmq-adapter-local-only")) {
+        return fail("zmq adapter with only local_address must fail init");
     }
-    if (g_last_log.find("fan-in") == std::string::npos ||
-        g_last_log.find("zmq") == std::string::npos) {
-        return fail("fan-in rejection must name the mode and the zmq transport");
+    if (!expect_zmq_init_error("adapter", nullptr, "127.0.0.1:7001",
+                               "requires both", "zmq-adapter-peer-only")) {
+        return fail("zmq adapter with only peer_address must fail init");
     }
-    fmi2FreeInstance(component);
-    set_mode(ChannelMode::FanOut);
-    set_role("adapter");
+
+    // An adapter with both endpoints is valid; loopback ignores the endpoint
+    // values, so this exercises the success path without a live peer.
+    {
+        set_role("adapter");
+        set_queue(QueueStrategy::Latest, 0);
+        set_fill(FillStrategy::LastValid);
+        set_model_name("test");
+        Fixture fixture;
+        fixture.role = TransportRole::Adapter;
+        fixture.transport = "loopback";
+        fixture.local = "127.0.0.1:7000";
+        fixture.peer = "127.0.0.1:7001";
+        fmi2Component bidirectional =
+            start_fixture(fixture, callbacks, "adapter-both");
+        if (bidirectional == nullptr ||
+            fmi2DoStep(bidirectional, 0.0, 0.1, fmi2True) != fmi2OK) {
+            return fail("adapter with both endpoints must initialize and step");
+        }
+        fmi2FreeInstance(bidirectional);
+    }
 
     // Role-aware stepping: adapter does receive -> apply -> step -> publish ->
     // send around a loopback byte transport.  The first step has no inbound
     // frame and must hold its input value; the second consumes the published
     // frame.
+    set_role("adapter");
     g_last_log.clear();
     component = fmi2Instantiate("loopback", fmi2CoSimulation, "guid",
                                 "file:///tmp", &callbacks, fmi2False, fmi2False);
@@ -841,7 +874,6 @@ int main() {
     // failure_strategy: an unknown value fails initialization; empty defaults.
     {
         set_role("sender");
-        set_mode(ChannelMode::FanOut);
         set_queue(QueueStrategy::Latest, 0);
         set_fill(FillStrategy::LastValid);
         set_model_name("test");
@@ -859,21 +891,6 @@ int main() {
             return fail("invalid failure_strategy must fail initialization");
         }
         fmi2FreeInstance(bad);
-    }
-
-    // single is one-to-one and valid on any transport; loopback ignores endpoints.
-    {
-        Fixture fixture;
-        fixture.role = TransportRole::Sender;
-        fixture.mode = ChannelMode::Single;
-        fixture.transport = "loopback";
-        fmi2Component single =
-            start_fixture(fixture, callbacks, "single-loopback");
-        if (single == nullptr ||
-            fmi2DoStep(single, 0.0, 0.1, fmi2True) != fmi2OK) {
-            return fail("single mode must initialize and step on loopback");
-        }
-        fmi2FreeInstance(single);
     }
 
     // Sender fill, per type: null, start, last-valid and error.
@@ -1149,7 +1166,6 @@ int main() {
     }
 
     set_role(nullptr);
-    set_mode(ChannelMode::FanOut);
     set_queue(QueueStrategy::Latest, 0);
     set_fill(FillStrategy::LastValid);
     set_model_name("test");

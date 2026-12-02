@@ -28,9 +28,9 @@ carries the prebuilt static runtime and transport archives plus the public
 headers and `wire.cmake`; it cannot be built without the native archives in
 `build/runtime/`.
 
-`pyfmi-interfaces` is a runtime dependency for the adapter FMI layer. There is
-no `[sysml]` extra: SysML ingestion, its dialect packages, and the vocabulary
-are installed with `pyfmi-sysml` from its own checkout.
+The package has no runtime dependency and no `[sysml]` extra: SysML ingestion,
+its dialect packages, and the vocabulary are installed with `pyfmi-sysml` from
+its own checkout.
 
 ## Inputs
 
@@ -65,8 +65,6 @@ config carries the generation choices; it has no model content:
 | --- | --- | --- |
 | `serialization` | `protobuf` | payload backend: `protobuf` or `packed`; `opaque` is known but unsupported |
 | `role` | `None` | derives from causality, or narrows to `sender`, `receiver`, `adapter`, or `none` |
-| `prefix` | `None` | adapter naming override; ignored by the interop facade |
-| `mode` | `fan-out` | channel mode: `single`, `fan-out`, or `fan-in` |
 | `queue` | `latest` | receiver path: `latest`, `fifo-drop-oldest`, `fifo-drop-newest`, or `fifo-error` |
 | `queue_capacity` | `16` | FIFO bound; `0` is allowed only for `latest` |
 | `fill` | `last-valid` | gap behavior: `last-valid`, `null`, `start`, or `error` |
@@ -83,7 +81,6 @@ result = compile_model(
     "build/demo",
     config=BuildConfig(
         serialization="packed",
-        mode="fan-out",
         queue="fifo-drop-oldest",
         queue_capacity=8,
         fill="last-valid",
@@ -91,13 +88,12 @@ result = compile_model(
 )
 ```
 
-`BuildConfig.mode` selects the channel arrangement baked into the artifact:
-`single` is one-to-one, `fan-out` (the default) is one-to-many, and `fan-in`
-(many-to-one) requires ZeroMQ. ZMQ ownership is independent of mode: a side
-that supplies only `local_address` binds, one that supplies only
-`peer_address` connects, and both addresses use the canonical arrangement
-(publisher-binds for `single`/`fan-out`, receiver-binds for `fan-in`). Mode is
-a build choice, not a runtime parameter.
+The interface role is derived from causality: `sender` for inputs only,
+`receiver` for outputs only, `adapter` for both, and `none` for parameters only.
+An adapter is the sender and receiver parts of the same runtime, not a second
+artifact. `role` may narrow the derived role; a role that needs a causality the
+interface does not carry is refused. Peer count and endpoints are deployment,
+not a build choice.
 
 `BuildConfig.queue`, `queue_capacity`, and `fill` select the delivery policy.
 A `latest` receiver applies the newest frame per step; a FIFO receiver applies
@@ -106,31 +102,9 @@ the oldest queued frame, `fifo-drop-newest` discards the incoming frame, and
 `fifo-error` fails the step. A sender sends once per step. Fill applies when a
 sender has no set-value call or a receiver has no frame: `last-valid` holds,
 `null` writes NaN/0/false/empty, `start` uses the declared start value, and
-`error` fails the step. A queue receiver or adapter in the interop facade also
-exposes the addon output `queue_depth`; it is appended after the runtime
-parameters, or reuses a declared output, and is not a wire field or a parameter.
-Adapter interface parity is `IMP-016`; adapter queue/fill is `IMP-020`.
-
-`generate_model(spec, out_dir, config)` emits the interop facade for the
-realtime model. The adapter model and its `pyfmi_interfaces` facade live in
-`pyfmi_interop.core.adapter`; the composition layer builds it from a parser-free
-`Reduction`:
-
-```python
-from pyfmi_interop.core import BuildConfig, adapter_from_reduction
-
-adapter = adapter_from_reduction(
-    reduction,
-    spec.to_model(BuildConfig(serialization="protobuf")),
-    component=unit,
-    serialization="protobuf",
-)
-```
-
-`pyfmi_sysml` wraps that as `parse(source)` then
-`generate_adapter(parsed, out_dir, config)`, never reloading the source or
-re-resolving the export unit. Both artifacts export the same `fmi2*` ABI but
-never share a binary.
+`error` fails the step. A queue receiver or adapter also exposes the addon
+output `queue_depth`; it is appended after the runtime parameters, or reuses a
+declared output, and is not a wire field or a parameter.
 
 ## Generate
 
@@ -140,11 +114,9 @@ pyfmi-interop build build/model --build-dir build/model-build
 pyfmi-interop package build/model --library <library> --out demo.fmu
 ```
 
-The CLI emits the realtime model. The adapter is a Python-API or
-`pyfmi_sysml` workflow: the composition layer parses the source, selects the
-export unit, and calls `generate_adapter`, which takes the adapter's facade from
-`pyfmi_interfaces`. Export selection and the multi-unit vocabulary belong to
-`pyfmi_sysml`; the interop surface only consumes the resulting `ModelSpec`.
+The CLI and the Python API emit the same generated model. The composition layer
+parses the source, maps the reduction to a `ModelSpec`, and calls the generator;
+export selection and the multi-unit vocabulary belong to `pyfmi_sysml`.
 
 Generation emits a small C++17 project: `model_runtime.hpp`,
 `model_runtime.cpp`, `model_impl.hpp`, `bindings.cpp`, `model.json`, and
@@ -176,11 +148,6 @@ mapped to `_` (`out.value[0]` -> `out_value_0`). Two names that map to the same
 identifier are an error, never a silent rename. `wire.json` records the wire
 direction per field, which is the inverse of FMI causality: an FMI input is wire
 `out`, an FMI output is wire `in`, and parameters are `none`.
-
-The interface role is derived from causality (`sender` inputs only, `receiver`
-outputs only, `adapter` both, `none` neither), written to `model.json`, and
-carried as channel metadata in the generated transport URI. `--role` may narrow
-it; a role that needs a causality the interface does not carry is refused.
 
 FMI value references are zero-based declaration order with parameters included;
 wire fields are `1..n` over INPUT/OUTPUT signals only. The two namespaces share
@@ -235,46 +202,38 @@ failure_strategy = best-effort
 - `tcp://<local-host>:<port>[?peer=<host>:<port>]` — stream transport;
 - `unix:///abs/path.sock` or `unix://@name` (`?peer=` optional) — single-host
   `AF_UNIX` datagram, one datagram per frame;
-- `zmq://<local-host>:<port>[?peer=<host>:<port>]&role=sender|receiver|adapter&mode=single|fan-out|fan-in&topic=<16 hex>`
-  — ZeroMQ, one multipart message per frame. `role`, `mode`, and `topic` are
-  channel metadata baked in at build time, not parameters; `topic` is the
-  8-byte v3 `wire.model_id` as 16 lowercase hex characters.
+- `zmq://<local-host>:<port>?role=sender|receiver|adapter&topic=<16 hex>[&peer=<host>:<port>]`
+  — ZeroMQ PUB/SUB, one message per frame. `role` and `topic` are channel
+  metadata baked in at build time, not parameters; `topic` is the 8-byte v3
+  `wire.model_id` as 16 lowercase hex characters, and the SUB filter is that
+  8-byte prefix.
 
-Ownership is independent of `mode`. A side that supplies only `local_address`
-binds; one that supplies only `peer_address` connects. With both addresses the
-canonical arrangement applies: `single`/`fan-out` sender PUB-binds and receiver
-SUB-connects; `fan-in` sender PUB-connects and receiver XSUB-binds (a bound
-SUB receives nothing), resending its subscription whenever a peer attaches.
-Reversed ownership is allowed: a fan-out receiver may bind and the sender
-connect, and a fan-in sender may XPUB-bind while the receiver XSUB-connects. All
-three modes stay best-effort. A local end uses `local_address`, a peer end uses
-`peer_address`:
+`local_address` binds this artifact's endpoint; `peer_address` connects to the
+peer's bound endpoint. Ownership is deployment: a one-way role supplies exactly
+one of the two, and the adapter supplies both. The same FMU can therefore be
+deployed at either end without a rebuild.
 
 ```text
-# single / fan-out: sender (PUB bind)
+# this artifact binds its endpoint; the peer connects to it
 transport     = zmq
 local_address = 0.0.0.0:5555
 
-# single / fan-out: receiver (SUB connect)
-transport    = zmq
-peer_address = 127.0.0.1:5555
+# this artifact connects to the peer's bound endpoint
+transport     = zmq
+peer_address  = 127.0.0.1:5555
 
-# fan-in: sender (PUB connect)
-transport    = zmq
-peer_address = 127.0.0.1:5555
-
-# fan-in: receiver (XSUB bind)
+# adapter: binds its PUB endpoint and connects its SUB socket
 transport     = zmq
 local_address = 0.0.0.0:5555
+peer_address  = 127.0.0.1:5556
 ```
 
 A port of `0` asks the OS for an ephemeral port. A missing or empty `transport`
 value for a non-`none` role is an error at `fmi2ExitInitializationMode`, never
 a loopback default. These parameters are initialization configuration and never
-wire fields; the write window is stated once in the transport interface
-(`docs/breakdown/01-product/transport-interface.md`). Runtime behaviour belongs
-in `in` ports (`causality="input"`), not parameters. The full grammar, framing,
-and validation rules are in `docs/wire.md`.
+wire fields; the write window is stated once in `docs/breakdown/01-product/transport-interface.md`.
+Runtime behaviour belongs in `in` ports (`causality="input"`), not parameters.
+The full grammar, framing, and validation rules are in `docs/wire.md`.
 
 `failure_strategy` is a separate runtime policy parameter, not a transport
 selector: `best-effort` (default) or `strict`. Addon outputs such as
@@ -297,8 +256,9 @@ pyfmi-interop package build/actuator_link \
 Packaging writes `modelDescription.xml` and a deterministic `.fmu` archive. The
 archive carries the binary and the wire schema bundle under
 `binaries/<platform>/`, and the canonical `model.json`, `runtime.json`, and
-`transport.json` under `resources/`. Equal inputs produce byte-identical archives: entries are sorted,
-file modes and timestamps are fixed, and the model GUID is stable.
+`transport.json` under `resources/`. Equal inputs produce byte-identical
+archives: entries are sorted, file modes and timestamps are fixed, and the model
+GUID is stable.
 
 `package` needs both the generated model directory, for the IR and names, and
 the built shared library. The library must exist and match the model name.
@@ -311,11 +271,11 @@ the built shared library. The library must exist and match the model name.
 | `pyfmi-interop serializations` | List payload registry entries; use `protobuf` or `packed` (`opaque` is unsupported for a runtime role). |
 | `pyfmi-interop inspect --model-json PATH` | Load and validate IR JSON and print the model summary. |
 | `pyfmi-interop schema --model-json PATH --out DIR [--serialization NAME]` | Emit the selected backend's schema bundle (`wire.json`, plus `<Model>.proto` for protobuf). |
-| `pyfmi-interop generate --model-json PATH --out DIR [--serialization NAME] [--role ROLE] [--mode single\|fan-out\|fan-in] [--queue latest\|fifo-drop-oldest\|fifo-drop-newest\|fifo-error] [--queue-capacity N] [--fill last-valid\|null\|start\|error]` | Generate C++ from IR JSON. |
+| `pyfmi-interop generate --model-json PATH --out DIR [--serialization NAME] [--role ROLE] [--queue STRATEGY] [--queue-capacity N] [--fill STRATEGY]` | Generate C++ from IR JSON. |
 | `pyfmi-interop build DIR [--build-dir DIR]` | Configure and build a generated model with CMake. |
 | `pyfmi-interop package DIR --library PATH --out FILE.fmu` | Write the FMI 2.0 description and deterministic FMU archive. |
 
-The `generate` command exposes `--serialization`, `--role`, `--mode`, `--queue`,
+The `generate` command exposes `--serialization`, `--role`, `--queue`,
 `--queue-capacity`, and `--fill`, matching the `BuildConfig` fields. Queue and
 fill are build-time choices baked into the artifact.
 
@@ -334,13 +294,11 @@ version.
   the wire fields `1..n` over INPUT/OUTPUT signals.
 - The four runtime parameters are reused when the interface declares them and
   appended after the interface signals otherwise.
-- An interop-facade queue receiver or adapter also carries `queue_depth`, an
-  INTEGER discrete output appended after the runtime parameters or reused when
-  declared; it is not a wire field. Adapter interface parity is `IMP-016`;
-  adapter queue/fill is `IMP-020`.
+- A queue receiver or adapter also carries `queue_depth`, an INTEGER discrete
+  output appended after the runtime parameters or reused when declared; it is
+  not a wire field.
 - `failure_strategy` is a string parameter (`causality="parameter"`,
-  `variability="fixed"`) defaulting to `best-effort` when appended. The
-  pyfmi_interfaces adapter path does not yet inject it (`IMP-016`).
+  `variability="fixed"`) defaulting to `best-effort` when appended.
 - The GUID is the stable uuid5 of the model name in the realtime namespace.
   Rebuilding the same model keeps its identity.
 - No generation timestamp is written; archive timestamps are fixed, not read

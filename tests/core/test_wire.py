@@ -1,4 +1,4 @@
-"""Envelope contract: v2 layout, CRCs, golden frames, and the error taxonomy."""
+"""Envelope contract: v3 layout, CRCs, golden frames, and the error taxonomy."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pyfmi_interop import ir, wire
 
 pytestmark = pytest.mark.unit
 
-_PREFIX = struct.Struct("<4sHH8sIQQIIHHI")
+_PREFIX = struct.Struct("<8s4sHHIQQIIHHI")
 
 #: model name "demo", signals alpha(1, real/out), beta(2, integer/in).
 MODEL_ID_HEX = "65f40c247ce0886b"
@@ -19,25 +19,25 @@ MODEL_ID_HEX = "65f40c247ce0886b"
 # Empty payload, opaque format (0), instance 7, sequence 42,
 # timestamp 1_700_000_000_000_000_000 ns.
 EMPTY_FRAME_HEX = (
-    "50464d490200380065f40c247ce0886b"
-    "070000002a0000000000000000002a36fe9c9717"
+    "65f40c247ce0886b"
+    "50464d4903003800070000002a0000000000000000002a36fe9c9717"
     "00000000000000000000000000000000"
-    "c4a84996"
+    "8218dcc2"
 )
 # Same header, payload b"hello".
 HELLO_FRAME_HEX = (
-    "50464d490200380065f40c247ce0886b"
-    "070000002a0000000000000000002a36fe9c9717"
+    "65f40c247ce0886b"
+    "50464d4903003800070000002a0000000000000000002a36fe9c9717"
     "0500000086a610360000000000000000"
-    "69f7a700"
+    "2f473254"
     "68656c6c6f"
 )
 # Same header, payload bytes(range(256)): the uint8 length boundary.
 BOUNDARY_FRAME_HEX = (
-    "50464d490200380065f40c247ce0886b"
-    "070000002a0000000000000000002a36fe9c9717"
+    "65f40c247ce0886b"
+    "50464d4903003800070000002a0000000000000000002a36fe9c9717"
     "00010000738c05290000000000000000"
-    "cc78e6c9"
+    "8ac8739d"
 ) + bytes(range(256)).hex()
 
 
@@ -71,10 +71,10 @@ def _with_header(frame: bytes, **changes: object) -> bytes:
     """Rebuild the header with valid CRCs, for header-field error cases."""
 
     names = (
+        "model_id",
         "magic",
         "wire_version",
         "header_size",
-        "model_id",
         "instance",
         "sequence",
         "timestamp_ns",
@@ -115,7 +115,7 @@ def test_package_root_exposes_the_build_contract_not_the_codec() -> None:
 
 def test_header_size_and_version_are_frozen() -> None:
     assert wire.HEADER_SIZE == 56
-    assert wire.WIRE_VERSION == 2
+    assert wire.WIRE_VERSION == 3
     assert wire.WIRE_MAGIC == b"PFMI"
     assert [int(member) for member in wire.PayloadFormat] == [0, 1, 2]
 
@@ -201,9 +201,12 @@ def test_round_trip_preserves_header_and_payload() -> None:
     assert isinstance(decoded.header, wire.Header)
     assert decoded.payload == b"hello"
     assert decoded.header.magic == b"PFMI"
-    assert decoded.header.wire_version == 2
+    assert decoded.header.wire_version == 3
     assert decoded.header.header_size == 56
     assert decoded.header.model_id.hex() == MODEL_ID_HEX
+    # Topic first: the envelope starts with the model id, then the magic.
+    assert frame[: wire.MODEL_ID_SIZE] == bytes.fromhex(MODEL_ID_HEX)
+    assert frame[wire.MODEL_ID_SIZE : wire.MODEL_ID_SIZE + 4] == wire.WIRE_MAGIC
     assert decoded.header.instance == 7
     assert decoded.header.sequence == 42
     assert decoded.header.timestamp_ns == 1_700_000_000_000_000_000

@@ -320,10 +320,10 @@ EncodeResult encode_frame(const std::array<std::uint8_t, kModelIdSize>& model_id
     std::vector<std::uint8_t>& frame = result.frame;
     frame.resize(kHeaderSize + payload.size());
     std::uint8_t* prefix = frame.data();
-    write_u32(prefix, 0x494D4650u);  // "PFMI" little-endian
-    write_u16(prefix + 4, kWireVersion);
-    write_u16(prefix + 6, static_cast<std::uint16_t>(kHeaderSize));
-    std::copy(model_id.begin(), model_id.end(), prefix + 8);
+    std::copy(model_id.begin(), model_id.end(), prefix);  // topic first
+    write_u32(prefix + 8, 0x494D4650u);  // "PFMI" little-endian
+    write_u16(prefix + 12, kWireVersion);
+    write_u16(prefix + 14, static_cast<std::uint16_t>(kHeaderSize));
     write_u32(prefix + 16, instance);
     write_u64(prefix + 20, sequence);
     write_u64(prefix + 28, timestamp_ns);
@@ -354,10 +354,10 @@ DecodeResult decode_frame(std::string_view buffer) {
     }
 
     Header& header = result.frame.header;
-    std::copy(data, data + 4, header.magic.begin());
-    header.wire_version = read_u16(data + 4);
-    header.header_size = read_u16(data + 6);
-    std::copy(data + 8, data + 16, header.model_id.begin());
+    std::copy(data, data + kModelIdSize, header.model_id.begin());
+    std::copy(data + 8, data + 12, header.magic.begin());
+    header.wire_version = read_u16(data + 12);
+    header.header_size = read_u16(data + 14);
     header.instance = read_u32(data + 16);
     header.sequence = read_u64(data + 20);
     header.timestamp_ns = read_u64(data + 28);
@@ -376,7 +376,7 @@ DecodeResult decode_frame(std::string_view buffer) {
     if (header.wire_version != kWireVersion) {
         result.error = {ErrorCode::UnsupportedWireVersion,
                         "wire version " + std::to_string(header.wire_version) +
-                            " is not supported (expected 2)"};
+                            " is not supported (expected 3)"};
         return result;
     }
     if (header.header_size != kHeaderSize) {

@@ -7,20 +7,6 @@ all live here.
 
 from __future__ import annotations
 
-from .adapter import (
-    AdapterModel,
-    AdapterSignal,
-    adapter_from_reduction,
-    adapter_model_json,
-    load_adapter_model,
-    render_adapter_cmake,
-    render_adapter_hooks,
-    render_adapter_wire_json,
-    require_fmi_layer,
-    select_component,
-    wire_model_from_adapter_json,
-    write_adapter_tree,
-)
 from .addons import ADDON_OUTPUTS, QUEUE_DEPTH, AddonOutput, addons_for
 from .attributes import (
     DEFAULT_STEP_SIZE_S,
@@ -68,8 +54,6 @@ from .spec import BuildConfig, ModelSpec
 __all__ = [
     "ADDON_OUTPUTS",
     "AddonOutput",
-    "AdapterModel",
-    "AdapterSignal",
     "BuildConfig",
     "DEFAULT_FILL",
     "DEFAULT_QUEUE",
@@ -93,29 +77,19 @@ __all__ = [
     "ProjectionError",
     "RateGroup",
     "Signal",
-    "adapter_from_reduction",
-    "adapter_model_json",
     "build_model",
     "compile_model",
     "data_type_from_name",
     "direction_from_causality",
     "generate_model",
-    "load_adapter_model",
     "model_name",
     "package_fmu",
     "period_seconds_from_attributes",
     "rate_hz_from_attributes",
-    "render_adapter_cmake",
-    "render_adapter_hooks",
-    "render_adapter_wire_json",
-    "require_fmi_layer",
     "sanitize_identifier",
-    "select_component",
     "signal_from_values",
     "step_size_for_scopes",
     "step_size_from_attributes",
     "string_capacity",
     "unit_from_attributes",
-    "wire_model_from_adapter_json",
-    "write_adapter_tree",
 ]

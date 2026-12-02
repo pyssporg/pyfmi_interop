@@ -74,7 +74,6 @@ def generate_model(
             model,
             role=config.role,
             serialization=config.serialization,
-            mode=config.mode,
             queue=config.queue,
             queue_capacity=config.queue_capacity,
             fill=config.fill,
@@ -214,7 +213,6 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
             "        : m_model(model) {}\n"
             "\n"
             "    pyfmi_interop::TransportRole transport_role() const override;\n"
-            "    pyfmi_interop::ChannelMode channel_mode() const noexcept override;\n"
             "    pyfmi_interop::QueueStrategy queue_strategy() const noexcept override;\n"
             "    std::uint32_t queue_capacity() const noexcept override;\n"
             "    pyfmi_interop::FillStrategy fill_strategy() const noexcept override;\n"
@@ -318,10 +316,6 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
     wire_definitions = ""
     if _exposes_codec(model):
         role = str(model.role).capitalize()
-        channel_mode = {
-            "single": "Single",
-            "fan-in": "FanIn",
-        }.get(model.mode, "FanOut")
         queue_strategy = queue_strategy_enum(model.queue)
         fill_strategy = fill_strategy_enum(model.fill)
         backend = get_serialization(str(model.serialization))
@@ -343,11 +337,6 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
             "pyfmi_interop::TransportRole "
             "GeneratedWireCodec::transport_role() const {\n"
             f"    return pyfmi_interop::TransportRole::{role};\n"
-            "}\n"
-            "\n"
-            "pyfmi_interop::ChannelMode "
-            "GeneratedWireCodec::channel_mode() const noexcept {\n"
-            f"    return pyfmi_interop::ChannelMode::{channel_mode};\n"
             "}\n"
             "\n"
             "pyfmi_interop::QueueStrategy "

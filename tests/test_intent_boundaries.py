@@ -22,6 +22,16 @@ def _python_files(root: Path) -> list[Path]:
     return sorted(path for path in root.rglob("*.py") if path.is_file())
 
 
+def _native_files(root: Path) -> list[Path]:
+    return sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file()
+        and path.suffix in {".cpp", ".hpp", ".h"}
+        and "tests" not in path.relative_to(root).parts
+    )
+
+
 def test_interop_imports_no_source_dialect() -> None:
     forbidden = re.compile(r"\b(?:pyfmi_sysml|pycps_sysml)\b")
     offenders = [
@@ -53,10 +63,74 @@ def test_runtime_never_reads_the_process_environment() -> None:
     assert offenders == []
 
 
-def test_adapter_renderer_contains_no_model_equations_or_user_step() -> None:
-    source = (_PACKAGE / "core" / "adapter_render.py").read_text(encoding="utf-8")
-    assert "user_step" not in source
-    assert "GeneratedModelRuntime" not in source
+def test_python_is_not_a_runtime_endpoint() -> None:
+    forbidden = re.compile(r"^\s*(?:import|from)\s+(?:socket|zmq|asyncio)\b", re.MULTILINE)
+    offenders = [
+        str(path.relative_to(_ROOT))
+        for path in _python_files(_PACKAGE)
+        if forbidden.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+def test_external_adapter_generator_is_not_a_dependency_or_import() -> None:
+    pyproject = (_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "pyfmi_interfaces" not in pyproject
+
+    forbidden = re.compile(r"\bpyfmi_interfaces\b")
+    offenders = [
+        str(path.relative_to(_ROOT))
+        for path in _python_files(_PACKAGE)
+        if forbidden.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+def test_deleted_adapter_modules_are_gone() -> None:
+    for name in ("adapter.py", "adapter_model.py", "adapter_render.py", "channel.py"):
+        assert not (_PACKAGE / "core" / name).exists(), name
+
+    forbidden = re.compile(
+        r"\b(?:AdapterModel|adapter_from_reduction|write_adapter_tree|"
+        r"adapter_model|adapter_render)\b"
+    )
+    offenders = [
+        str(path.relative_to(_ROOT))
+        for path in _python_files(_PACKAGE)
+        if forbidden.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+def test_no_channel_mode_symbol_remains() -> None:
+    forbidden = re.compile(
+        r"\b(?:ChannelMode|channel_mode|validate_mode|MODES)\b|"
+        r"\bmode\s*[:=]|\"mode\"|'mode'"
+    )
+    py_offenders = [
+        str(path.relative_to(_ROOT))
+        for path in _python_files(_PACKAGE)
+        if forbidden.search(path.read_text(encoding="utf-8"))
+    ]
+    native_forbidden = re.compile(r"\b(?:ChannelMode|channel_mode|fan-in|fan-out)\b")
+    native_offenders = [
+        str(path.relative_to(_ROOT))
+        for root in (_RUNTIME, _TRANSPORT)
+        for path in _native_files(root)
+        if native_forbidden.search(path.read_text(encoding="utf-8", errors="ignore"))
+    ]
+    assert py_offenders == []
+    assert native_offenders == []
+
+
+def test_no_non_goal_protocol_is_implemented() -> None:
+    forbidden = re.compile(r"\b(?:RPR|DIS|HLA|RTI|DCP|ED-247|ROS\s*2)\b")
+    offenders = [
+        str(path.relative_to(_ROOT))
+        for path in _python_files(_PACKAGE)
+        if forbidden.search(path.read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
 
 
 def test_generated_model_hook_is_the_only_equation_site() -> None:

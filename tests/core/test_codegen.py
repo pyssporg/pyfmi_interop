@@ -202,47 +202,60 @@ def test_role_is_derived_from_causality(tmp_path):
     # The role is a channel-plane fact; the data-plane descriptor omits it.
     assert "role" not in wire_json
 
-    receiver = ModelDefinition(
-        name="receiver_model",
-        guid=deterministic_guid("receiver_model"),
-        step_size_s=0.01,
-        signals=(Signal("y", 1, DataType.REAL, Direction.OUTPUT),),
-    )
-    assert json.loads(
-        (generate_model(receiver, tmp_path / "receiver") / "model.json").read_text(
-            encoding="utf-8"
+    cases = {
+        "sender": (Signal("u", 1, DataType.REAL, Direction.INPUT),),
+        "receiver": (Signal("y", 1, DataType.REAL, Direction.OUTPUT),),
+        "none": (Signal("p", 1, DataType.REAL, Direction.PARAMETER),),
+    }
+    for role, signals in cases.items():
+        name = f"{role}_model"
+        derived = ModelDefinition(
+            name=name,
+            guid=deterministic_guid(name),
+            step_size_s=0.01,
+            signals=signals,
         )
-    )["role"] == "receiver"
+        generated = generate_model(derived, tmp_path / role)
+        payload = json.loads((generated / "model.json").read_text(encoding="utf-8"))
+        assert payload["role"] == role
 
 
-def test_channel_mode_defaults_to_fan_out_in_model_json_and_codec(tmp_path):
-    target = generate_model(make_model(), tmp_path / "gen")
+def test_adapter_role_composes_sender_and_receiver_without_a_mode(tmp_path):
+    target = generate_model(
+        make_model(), tmp_path / "adapter", BuildConfig(role="adapter")
+    )
     model = json.loads((target / "model.json").read_text(encoding="utf-8"))
     header = (target / "model_runtime.hpp").read_text(encoding="utf-8")
     source = (target / "model_runtime.cpp").read_text(encoding="utf-8")
 
-    assert model["mode"] == "fan-out"
-    assert (
-        "pyfmi_interop::ChannelMode channel_mode() const noexcept override;"
-        in header
-    )
-    assert (
-        "pyfmi_interop::ChannelMode GeneratedWireCodec::channel_mode() "
-        "const noexcept {\n"
-        "    return pyfmi_interop::ChannelMode::FanOut;\n"
-        "}" in source
-    )
+    assert model["role"] == "adapter"
+    assert "mode" not in model
+    # The adapter is the sender plus the receiver, not a third channel part.
+    assert "bool publish(pyfmi_interop::Sample& sample) const override;" in header
+    assert "bool consume(const pyfmi_interop::Sample& sample) override;" in header
+    assert "return pyfmi_interop::TransportRole::Adapter;" in source
+    assert "ChannelMode" not in header + source
 
 
-def test_channel_mode_fan_in_reaches_model_json_and_codec(tmp_path):
+def test_delivery_settings_reach_model_json_and_codec(tmp_path):
     target = generate_model(
-        make_model(), tmp_path / "gen", BuildConfig(mode="fan-in")
+        make_model(),
+        tmp_path / "gen",
+        BuildConfig(queue="fifo-drop-newest", queue_capacity=7, fill="start"),
     )
     model = json.loads((target / "model.json").read_text(encoding="utf-8"))
     source = (target / "model_runtime.cpp").read_text(encoding="utf-8")
 
-    assert model["mode"] == "fan-in"
-    assert "return pyfmi_interop::ChannelMode::FanIn;" in source
+    assert "mode" not in model
+    assert (model["queue"], model["queue_capacity"], model["fill"]) == (
+        "fifo-drop-newest",
+        7,
+        "start",
+    )
+    assert "return pyfmi_interop::QueueStrategy::FifoDropNewest;" in source
+    assert "return 7u;" in source
+    assert "return pyfmi_interop::FillStrategy::Start;" in source
+    assert "ChannelMode" not in source
 
 
 def test_role_override_cannot_widen_the_interface(tmp_path):

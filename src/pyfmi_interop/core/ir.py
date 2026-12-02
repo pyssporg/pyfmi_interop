@@ -41,7 +41,6 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Iterable, Mapping
 
-from .channel import validate_mode
 from .delivery import (
     DEFAULT_FILL,
     DEFAULT_QUEUE,
@@ -397,8 +396,6 @@ class ModelDefinition:
     role: str | None = None
     #: Serialization backend that generated this model (``protobuf``/...).
     serialization: str | None = None
-    #: Build-time channel mode (``single``/``fan-out``/``fan-in``).
-    mode: str = "fan-out"
     #: Receiver delivery path (``latest`` or a bounded FIFO strategy).
     queue: str = DEFAULT_QUEUE
     #: Bound for a FIFO queue; unused by ``latest``.
@@ -428,7 +425,6 @@ class ModelDefinition:
         ):
             if value is not None and (not isinstance(value, str) or not value):
                 raise ValueError(f"{label} must be a non-empty string or None")
-        validate_mode(self.mode)
         validate_queue(self.queue)
         validate_fill(self.fill)
         validate_queue_capacity(self.queue, self.queue_capacity)
@@ -722,7 +718,6 @@ def model_from_dict(payload: Mapping[str, Any]) -> ModelDefinition:
         interface=payload.get("interface"),
         role=payload.get("role"),
         serialization=payload.get("serialization"),
-        mode=payload.get("mode", "fan-out"),
         queue=payload.get("queue", DEFAULT_QUEUE),
         queue_capacity=int(
             payload.get("queue_capacity", DEFAULT_QUEUE_CAPACITY)

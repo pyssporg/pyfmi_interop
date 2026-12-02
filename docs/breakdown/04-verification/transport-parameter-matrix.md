@@ -1,26 +1,27 @@
 ---
 id: TEST-004
 type: test
-title: Transport parameter matrix
-summary: Verifies CP-010 transport names, endpoint ownership, initialization failure, and parameter locking.
-date: 2026-12-01
+title: Transport ownership matrix
+summary: Verifies transport names, endpoint binding and connecting, initialization failure, parameter locking, and the ZMQ prefix filter.
+date: 2026-12-02
 status: current
 ---
 
-# Transport parameter matrix
+# Transport ownership matrix
 
 ## Purpose
 
-The verifier wiring a generated FMU to a peer uses this leaf to run the `CP-010` endpoint checks; without it, a missing address looks like a silent loopback success.
+The verifier wiring a generated FMU to a peer uses this leaf to run the endpoint checks; without it, a missing address looks like a silent loopback success.
 
 ---
 
-Evidence status: covered. Names, URI parsing, failures, locking, and ownership are exercised.
+Evidence status: covered. `tests/core/test_transport_config.py` covers the packaged parameter contract, `src/runtime/tests/test_fmi2_api.cpp` covers initialization failure and locking, `src/runtime/tests/test_transport.cpp` covers all five backends including TCP stream reassembly, and the ZMQ ownership rows pass in `tests/e2e/test_channel_matrix.py`.
 
-1. `transport` accepts `loopback`, `udp`, `tcp`, `unix`, and `zmq`; an empty or unknown value fails `fmi2ExitInitializationMode` for a non-`none` role rather than defaulting to loopback (`src/runtime/tests/test_transport.cpp:165`, `src/runtime/tests/test_fmi2_api.cpp:724`, `:748`).
-2. `loopback` takes no endpoint; `udp`, `tcp`, and `unix` require `local_address`, with `peer_address` optional; a Unix address is an absolute path or `@name` (`src/runtime/tests/test_transport.cpp:190`).
-3. For `zmq`, the runtime infers `owner=local` when only `local_address` is supplied, `owner=peer` when only `peer_address` is supplied, and otherwise uses the canonical arrangement; publisher- and subscriber-owned round trips pass (`src/runtime/tests/test_transport.cpp:209`, `:557`, `:672`; `tests/e2e/test_channel_matrix.py:262`). Tests still label fan-out/fan-in until `IMP-022`. Adapter uses both addresses.
-4. Parameters are writable before initialization and locked after, and two instances bind independent endpoints (`src/runtime/tests/test_fmi2_api.cpp:574`, `src/runtime/tests/test_transport.cpp:469`). Runtime parameters are appended when missing and reused when declared (`tests/core/test_product_contract.py:170`).
-5. Endpoints stay out of the SSP, the SSV supplies them, and no process environment is read (`tests/core/test_transport_config.py:45`).
+1. `transport` accepts `loopback`, `udp`, `tcp`, `unix`, and `zmq`; empty or unknown fails `fmi2ExitInitializationMode` for a non-`none` role (`INFO-008`, `CP-014`).
+2. `loopback` takes no endpoint; `udp`, `tcp`, and `unix` require `local_address`, and a Unix address is an absolute path or `@name`.
+3. ZMQ binds with `local_address` and connects with `peer_address`; a one-way role supplies exactly one, an adapter supplies both.
+4. The SUB filter is the frame's leading 8-byte model id, and the transport never parses frame bytes.
+5. Parameters are writable before initialization, locked after, and two instances bind independent endpoints; runtime parameters are appended when missing and reused when declared (`INFO-004`).
+6. Endpoints stay out of the SSP, the SSV supplies them, and no process environment is read (`CP-003`, `CP-007`, `TEST-009`).
 
-Failure is a bad address that passes initialization or an endpoint from ambient state.
+Failure is a bad address that passes initialization or an endpoint taken from ambient state.

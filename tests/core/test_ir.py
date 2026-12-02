@@ -201,26 +201,39 @@ def test_non_string_units_are_rejected() -> None:
         _signal("bad", unit=5)  # type: ignore[arg-type]
 
 
-def test_mode_round_trips_and_defaults_for_old_model_json() -> None:
+def test_role_and_delivery_round_trip_and_model_json_has_no_mode() -> None:
     model = ir.ModelDefinition(
         name="demo",
         guid=ir.deterministic_guid("demo"),
         step_size_s=0.01,
-        mode="fan-in",
+        role="receiver",
+        serialization="packed",
+        queue="fifo-drop-newest",
+        queue_capacity=3,
+        fill="null",
     )
 
     payload = ir.model_to_dict(model)
-    assert payload["mode"] == "fan-in"
-    assert ir.model_from_dict(payload).mode == "fan-in"
+    assert "mode" not in payload
+    assert (payload["role"], payload["serialization"]) == ("receiver", "packed")
+    assert (payload["queue"], payload["queue_capacity"], payload["fill"]) == (
+        "fifo-drop-newest",
+        3,
+        "null",
+    )
+
+    restored = ir.model_from_dict(payload)
+    assert (restored.role, restored.serialization) == ("receiver", "packed")
+    assert (restored.queue, restored.queue_capacity, restored.fill) == (
+        "fifo-drop-newest",
+        3,
+        "null",
+    )
 
     legacy = dict(payload)
-    legacy.pop("mode")
-    assert ir.model_from_dict(legacy).mode == "fan-out"
-
-    with pytest.raises(ValueError, match="unknown channel mode"):
-        ir.ModelDefinition(
-            name="demo",
-            guid=ir.deterministic_guid("demo"),
-            step_size_s=0.01,
-            mode="nope",
-        )
+    legacy.pop("queue")
+    legacy.pop("queue_capacity")
+    legacy.pop("fill")
+    old = ir.model_from_dict(legacy)
+    assert (old.queue, old.queue_capacity, old.fill) == ("latest", 16, "last-valid")
+    assert not hasattr(old, "mode")

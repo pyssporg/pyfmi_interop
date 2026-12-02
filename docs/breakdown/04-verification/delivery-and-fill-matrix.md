@@ -2,8 +2,8 @@
 id: TEST-005
 type: test
 title: Delivery and fill matrix
-summary: Verifies CP-011 queue strategies and CP-012 fill behavior across data types.
-date: 2026-12-01
+summary: Verifies queue strategies, per-type fill, and queue_depth for sender, receiver, and adapter in the single FMI facade.
+date: 2026-12-02
 status: current
 ---
 
@@ -11,17 +11,17 @@ status: current
 
 ## Purpose
 
-The verifier choosing a receiver policy uses this leaf to run the `CP-011` and `CP-012` checks; without it, a stale value or a dropped frame passes as correct delivery.
+The verifier choosing a receiver policy uses this leaf to run the queue and fill checks; without it, a stale value or a dropped frame passes as correct delivery.
 
 ---
 
-Evidence status: partial. Queue strategies and every fill strategy on a sender are exercised natively; a receiver is exercised for `null` and `start`, not separately for `last-valid` or `error`. Adapter build lacks queue/fill (`IMP-020`).
+Evidence status: covered for sender and receiver. `src/runtime/tests/test_fmi2_api.cpp` exercises `latest`, the three FIFO paths, all four fills on a sender, `null` and `start` on a receiver, `queue_depth`, and both failure strategies; the test passes in `ctest`. The Python build path is pinned by `tests/core/test_product_contract.py`. The adapter runs the same facade (`INFO-009`); its latest-wins exchange is covered by `tests/e2e/test_channel_matrix.py`, but a queued or gap-filled adapter row is not separately exercised.
 
-1. `BuildConfig.queue` selects `latest` (default), `fifo-drop-oldest`, `fifo-drop-newest`, or `fifo-error`, and `queue_capacity` bounds the FIFO (`tests/core/test_product_contract.py:50`, `:345`, `src/pyfmi_interop/core/delivery.py:20`).
-2. A FIFO receiver applies one oldest frame per `fmi2DoStep`; a full queue drops oldest, drops newest, or fails the step as selected (`src/runtime/tests/test_fmi2_api.cpp:1020`, `:1042`, `:1063`).
-3. `latest` drains and applies the newest frame (`src/runtime/tests/test_fmi2_api.cpp:999`).
-4. A sender with no set-value call applies the selected fill per data type: `null`, `start`, `last-valid`, and `error` (`src/runtime/tests/test_fmi2_api.cpp:869`).
-5. A receiver with no frame applies `null` or `start` (`src/runtime/tests/test_fmi2_api.cpp:933`); `fmi2Get*` is valid after every step, and fill never becomes a wire field.
-6. A queue receiver exposes its pending depth through the addon output (`src/runtime/tests/test_fmi2_api.cpp:1011`, `:1033`, `:1054`).
+1. `BuildConfig.queue` selects `latest` (default), `fifo-drop-oldest`, `fifo-drop-newest`, or `fifo-error`, and `queue_capacity` bounds the FIFO (`CP-011`).
+2. A FIFO receiver applies one oldest frame per `fmi2DoStep`; a full queue drops oldest, drops newest, or fails the step (`INFO-009`).
+3. `latest` drains and applies the newest frame.
+4. Fill applies per type on a sender with no set-value call and on a receiver with no frame: `last-valid`, `null`, `start`, `error` (`CP-012`).
+5. The same facade serves sender, receiver, and adapter; there is no adapter-only delivery path (`INFO-006`).
+6. A queue receiver exposes its pending depth after the step (`CP-013`, `TEST-006`).
 
 The failure condition is a run that cannot name which frame or fill value each output held after a step.

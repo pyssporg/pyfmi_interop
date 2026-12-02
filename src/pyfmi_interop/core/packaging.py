@@ -1,8 +1,7 @@
 """Package a built model and its IR into a deterministic FMI 2.0 ``.fmu``.
 
-The realtime FMU differs from the adapter artifact packages: this repository
-owns its own FMI XML and does not depend on an external FMI library.  The archive is
-written from an in-memory table with fixed timestamps, sorted names, and a
+This repository owns its FMI XML and has no external FMI library.  The archive
+is written from an in-memory table with fixed timestamps, sorted names, and a
 fixed permission mask, so packaging the same inputs twice yields identical
 bytes.
 """
@@ -11,7 +10,6 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from xml.etree.ElementTree import Element, SubElement, tostring
@@ -70,18 +68,12 @@ def package_fmu(
     out_path: str | Path,
     *,
     model: ModelDefinition | None = None,
-    model_description: str | bytes | None = None,
-    model_json: bytes | None = None,
-    model_name: str | None = None,
-    extra_entries: Mapping[str, bytes] | None = None,
-    include_schema: bool = True,
 ) -> Path:
     """Write ``out_path`` from a generated model directory and shared library.
 
-    ``model_description``, ``model_json`` and ``extra_entries`` let the adapter
-    FMI layer inject the document and schemas another generator owns while
-    this packager still fixes the archive layout, timestamps and order.  The
-    legacy facade leaves all three unset and keeps the historical archive.
+    ``model`` overrides the ``model.json`` beside the generated sources when a
+    caller already holds the resolved definition.  Archive order, timestamps,
+    and permissions are fixed so equal inputs produce identical bytes.
     """
 
     destination = Path(out_path)
@@ -102,40 +94,24 @@ def package_fmu(
 
     serialization = model.serialization or "protobuf"
     backend = get_serialization(serialization)
-    if model_description is None:
-        description = render_model_description(model).encode("utf-8")
-    elif isinstance(model_description, str):
-        description = model_description.encode("utf-8")
-    else:
-        description = model_description
     entries: dict[str, bytes] = {
-        "modelDescription.xml": description,
-        "resources/model.json": (
-            _canonical_model_json(model) if model_json is None else model_json
-        ),
+        "modelDescription.xml": render_model_description(model).encode("utf-8"),
+        "resources/model.json": _canonical_model_json(model),
         "resources/runtime.json": _runtime_json(
-            model,
-            binary_arcname,
-            platform_dir,
-            serialization,
-            model_name=model_name,
+            model, binary_arcname, platform_dir, serialization
         ),
         "resources/transport.json": _transport_json(model),
         binary_arcname: binary.read_bytes(),
     }
     # Only the selected backend's artifacts travel with the binary: a packed
     # FMU never carries a protobuf schema it did not emit.
-    if include_schema:
-        entries.update(
-            schema_entries(
-                model,
-                prefix=f"binaries/{platform_dir}",
-                serialization=backend.name,
-            )
+    entries.update(
+        schema_entries(
+            model,
+            prefix=f"binaries/{platform_dir}",
+            serialization=backend.name,
         )
-    if extra_entries is not None:
-        for name, data in extra_entries.items():
-            entries[name] = data
+    )
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(
@@ -168,11 +144,9 @@ def _runtime_json(
     binary_arcname: str,
     platform_dir: str,
     serialization: str,
-    *,
-    model_name: str | None = None,
 ) -> bytes:
     payload = {
-        "modelName": model_name or model.name,
+        "modelName": model.name,
         "modelIdentifier": model.name,
         "guid": model.guid,
         "fingerprint": fingerprint(model),
@@ -181,7 +155,6 @@ def _runtime_json(
         "serialization": serialization,
         "format_id": get_serialization(serialization).format_id,
         "role": model.role,
-        "mode": model.mode,
         "interface": model.interface,
     }
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -204,14 +177,13 @@ def _transport_json(model: ModelDefinition) -> bytes:
             "failure_strategy",
         ],
         "role": model.role,
-        "mode": model.mode,
         "topic": topic,
-        "uri_examples": _uri_examples(topic, model.mode),
+        "uri_examples": _uri_examples(topic),
     }
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-#: Transports other than ZMQ have one addressing form regardless of channel mode.
+#: Transports other than ZMQ have one addressing form.
 _BASE_URI_EXAMPLES = (
     "loopback",
     "udp://239.0.0.1:5000",
@@ -221,55 +193,25 @@ _BASE_URI_EXAMPLES = (
 )
 
 
-def _uri_examples(topic: str, mode: str) -> list[str]:
-    """Return mode-aware transport examples.
+def _uri_examples(topic: str) -> list[str]:
+    """Return endpoint-driven transport examples.
 
-    The ``owner=local`` form binds the artifact's ``local_address`` and the
-    ``owner=peer`` form connects its ``peer_address``.  Both ownership
-    arrangements are shown for ZMQ because endpoint ownership is orthogonal to
-    channel mode; the first pair of each mode is the canonical arrangement.
+    ``local_address`` binds the artifact's endpoint; ``peer_address`` connects
+    it to a peer's bound endpoint.  Either publisher or subscriber may bind, so
+    both one-way arrangements are shown.  An adapter binds its publish endpoint
+    and connects its consume endpoint.
     """
 
     examples = list(_BASE_URI_EXAMPLES)
-    if mode == "fan-in":
-        examples.extend(
-            [
-                f"zmq://0.0.0.0:5555?role=receiver&topic={topic}"
-                "&mode=fan-in&owner=local",
-                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
-                "&mode=fan-in&owner=peer",
-                f"zmq://0.0.0.0:5555?role=sender&topic={topic}"
-                "&mode=fan-in&owner=local",
-                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
-                "&mode=fan-in&owner=peer",
-            ]
-        )
-    elif mode == "single":
-        examples.extend(
-            [
-                f"zmq://127.0.0.1:5555?role=sender&topic={topic}"
-                "&mode=single&owner=local",
-                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
-                "&mode=single&owner=peer",
-                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
-                "&mode=single&owner=peer",
-                f"zmq://127.0.0.1:5555?role=receiver&topic={topic}"
-                "&mode=single&owner=local",
-            ]
-        )
-    else:
-        examples.extend(
-            [
-                f"zmq://127.0.0.1:5555?role=sender&topic={topic}"
-                "&mode=fan-out&owner=local",
-                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}"
-                "&mode=fan-out&owner=peer",
-                f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}"
-                "&mode=fan-out&owner=peer",
-                f"zmq://127.0.0.1:5555?role=receiver&topic={topic}"
-                "&mode=fan-out&owner=local",
-            ]
-        )
+    examples.extend(
+        [
+            f"zmq://127.0.0.1:5555?role=sender&topic={topic}",
+            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=receiver&topic={topic}",
+            f"zmq://127.0.0.1:5555?role=receiver&topic={topic}",
+            f"zmq://0.0.0.0:0?peer=127.0.0.1:5555&role=sender&topic={topic}",
+            f"zmq://127.0.0.1:5556?peer=127.0.0.1:5555&role=adapter&topic={topic}",
+        ]
+    )
     return examples
 
 

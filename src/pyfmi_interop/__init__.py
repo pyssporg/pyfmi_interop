@@ -1,10 +1,10 @@
-"""Build-path API for the realtime model, the adapter model, and the FMU.
+"""Build-path API for the realtime model and the FMU.
 
 The public surface is the build path: ``ModelSpec``/``BuildConfig`` in,
 generated sources and a packaged FMU out. The runtime interface is the
 generated FMU and its parameter interface (``transport``, ``local_address``,
-``peer_address``); this package is not imported by a runtime endpoint. Python
-remains the generator, the adapter emitter, the packager, and the CLI.
+``peer_address``, ``failure_strategy``); this package is not imported by a
+runtime endpoint. Python remains the generator, the packager, and the CLI.
 
 The package is independent of any source dialect: it takes IR JSON or a
 ``ModelSpec``. Source-format ingestion lives in a separate composition layer.

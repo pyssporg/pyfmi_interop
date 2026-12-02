@@ -1,11 +1,12 @@
-"""Channel matrix: a sender FMU and a receiver FMU built from one interface.
+"""Channel matrix: sender, receiver, and adapter FMUs built from one interface.
 
 The artifacts are generated from one ``ModelSpec`` and differ only in
-``BuildConfig.role`` and ``BuildConfig.mode``.  Each artifact runs in its own
-process through the FMI 2.0 CoSimulation C ABI and they exchange frames over
-ZeroMQ, which is the deployment shape: the simulation hosts one FMU and the
-visualisation hosts the other.  One process per artifact also avoids the global
-protobuf descriptor pool colliding on two builds of the same interface.
+``BuildConfig.role``.  Each artifact runs in its own process through the FMI 2.0
+CoSimulation C ABI and they exchange frames over ZeroMQ.  Endpoint ownership is
+a deployment choice, not a build mode: a one-way role either binds or connects,
+and an adapter binds its publisher and connects its subscriber.  One process per
+artifact also avoids the global protobuf descriptor pool colliding on two builds
+of the same interface.
 """
 
 from __future__ import annotations
@@ -32,7 +33,6 @@ pytestmark = [
     pytest.mark.skipif(_REASON is not None, reason=_REASON or "native runtime missing"),
 ]
 
-_MODES = ("single", "fan-out", "fan-in")
 _TRANSFER = 42.0
 _RUNTIME_LIBRARY = REPO_ROOT / "build" / "runtime" / "libpyfmi_interop_runtime.a"
 _TRANSPORT_LIBRARY = REPO_ROOT / "build" / "runtime" / "libpyfmi_interop_transport.a"
@@ -171,16 +171,16 @@ def _spec() -> ModelSpec:
     )
 
 
-def _build(root: Path, role: str, mode: str) -> tuple[Path, Path, dict]:
+def _build(root: Path, role: str) -> tuple[Path, Path, dict]:
     spec = _spec()
-    config = BuildConfig(serialization="protobuf", role=role, mode=mode)
+    config = BuildConfig(serialization="protobuf", role=role)
     sources = Path(generate_model(spec, root / role, config))
     metadata = json.loads((sources / "model.json").read_text(encoding="utf-8"))
     value_reference = {
         signal["name"]: signal["fmi_value_reference"]
         for signal in metadata["signals"]
     }
-    if role == "sender":
+    if role in ("sender", "adapter"):
         # model_impl.hpp is the write-if-absent hook and the only place model
         # behaviour belongs: it copies the input onto the published output.
         hook = _HOOK.replace(
@@ -207,19 +207,11 @@ def _build(root: Path, role: str, mode: str) -> tuple[Path, Path, dict]:
     return sources, library, metadata
 
 
-def _parameters(
-    mode: str, role: str, port: int, *, reversed_ownership: bool = False
-) -> dict[str, str]:
-    endpoint = f"127.0.0.1:{port}"
-    binds = (mode in ("single", "fan-out") and role == "sender") or (
-        mode == "fan-in" and role == "receiver"
-    )
-    if reversed_ownership:
-        binds = not binds
+def _parameters(endpoint: str, *, bind: bool) -> dict[str, str]:
     return {
         "transport": "zmq",
-        "local_address": endpoint if binds else "",
-        "peer_address": "" if binds else endpoint,
+        "local_address": endpoint if bind else "",
+        "peer_address": "" if bind else endpoint,
     }
 
 
@@ -254,27 +246,32 @@ def _command(
     ]
 
 
-@pytest.mark.parametrize("mode", _MODES)
-def test_sender_and_receiver_artifacts_interoperate(tmp_path: Path, mode: str) -> None:
-    _assert_interoperate(tmp_path, mode, reversed_ownership=False)
+def _communicate(processes: list[subprocess.Popen]) -> list[tuple[str, str, int]]:
+    results: list[tuple[str, str, int]] = []
+    for process in processes:
+        try:
+            out, err = process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        results.append((out, err, process.returncode))
+    return results
 
 
-@pytest.mark.parametrize("mode", ("fan-out", "fan-in"))
-def test_reversed_endpoint_ownership_interoperate(
-    tmp_path: Path, mode: str
+@pytest.mark.parametrize(
+    "sender_binds", (True, False), ids=("sender-binds", "receiver-binds")
+)
+def test_sender_and_receiver_interoperate(
+    tmp_path: Path, sender_binds: bool
 ) -> None:
-    _assert_interoperate(tmp_path, mode, reversed_ownership=True)
+    label = "sender binds" if sender_binds else "receiver binds"
+    endpoint = f"127.0.0.1:{free_tcp_port()}"
 
-
-def _assert_interoperate(
-    tmp_path: Path, mode: str, *, reversed_ownership: bool
-) -> None:
-    label = f"{mode} reversed" if reversed_ownership else mode
-    port = free_tcp_port()
-    sender_sources, sender_library, sender_meta = _build(tmp_path, "sender", mode)
-    receiver_sources, receiver_library, receiver_meta = _build(tmp_path, "receiver", mode)
-    assert sender_meta["mode"] == mode
-    assert receiver_meta["mode"] == mode
+    sender_sources, sender_library, sender_meta = _build(tmp_path, "sender")
+    receiver_sources, receiver_library, receiver_meta = _build(tmp_path, "receiver")
+    assert sender_meta["role"] == "sender"
+    assert receiver_meta["role"] == "receiver"
 
     sender_binary = compile_runner(
         tmp_path, sender_library, _RUNNER, stem="sender-runner"
@@ -288,12 +285,7 @@ def _assert_interoperate(
             receiver_binary,
             receiver_sources,
             receiver_meta,
-            _parameters(
-                mode,
-                "receiver",
-                port,
-                reversed_ownership=reversed_ownership,
-            ),
+            _parameters(endpoint, bind=not sender_binds),
             receive=True,
             steps=1500,
         ),
@@ -301,36 +293,101 @@ def _assert_interoperate(
         stderr=subprocess.PIPE,
         text=True,
     )
-    try:
-        time.sleep(0.4)
-        sender = subprocess.Popen(
-            _command(
-                sender_binary,
-                sender_sources,
-                sender_meta,
-                _parameters(
-                    mode,
-                    "sender",
-                    port,
-                    reversed_ownership=reversed_ownership,
-                ),
-                receive=False,
-                steps=500,
-            ),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        sender_out, sender_err = sender.communicate(timeout=30)
-        receiver_out, receiver_err = receiver.communicate(timeout=30)
-    finally:
-        for process in (receiver, locals().get("sender")):
-            if process is not None and process.poll() is None:
-                process.kill()
-                process.wait()
+    time.sleep(0.4)
+    sender = subprocess.Popen(
+        _command(
+            sender_binary,
+            sender_sources,
+            sender_meta,
+            _parameters(endpoint, bind=sender_binds),
+            receive=False,
+            steps=500,
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
 
-    assert sender.returncode == 0, f"{label}: sender failed: {sender_err}{sender_out}"
-    assert receiver.returncode == 0, (
+    sender_out, sender_err, sender_code = _communicate([sender])[0]
+    receiver_out, receiver_err, receiver_code = _communicate([receiver])[0]
+
+    assert sender_code == 0, f"{label}: sender failed: {sender_err}{sender_out}"
+    assert receiver_code == 0, (
         f"{label}: receiver failed: {receiver_err}{receiver_out}"
     )
+    assert receiver_out.startswith("RECEIVED"), receiver_out
+
+
+def test_sender_adapter_receiver_interoperate(tmp_path: Path) -> None:
+    sender_endpoint = f"127.0.0.1:{free_tcp_port()}"
+    adapter_endpoint = f"127.0.0.1:{free_tcp_port()}"
+
+    sender_sources, sender_library, sender_meta = _build(tmp_path, "sender")
+    adapter_sources, adapter_library, adapter_meta = _build(tmp_path, "adapter")
+    receiver_sources, receiver_library, receiver_meta = _build(tmp_path, "receiver")
+    assert sender_meta["role"] == "sender"
+    assert adapter_meta["role"] == "adapter"
+    assert receiver_meta["role"] == "receiver"
+
+    def runner(library: Path, stem: str) -> Path:
+        return compile_runner(tmp_path, library, _RUNNER, stem=stem)
+
+    sender_binary = runner(sender_library, "sender-runner")
+    adapter_binary = runner(adapter_library, "adapter-runner")
+    receiver_binary = runner(receiver_library, "receiver-runner")
+
+    receiver = subprocess.Popen(
+        _command(
+            receiver_binary,
+            receiver_sources,
+            receiver_meta,
+            _parameters(adapter_endpoint, bind=False),
+            receive=True,
+            steps=2000,
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    time.sleep(0.3)
+    adapter = subprocess.Popen(
+        _command(
+            adapter_binary,
+            adapter_sources,
+            adapter_meta,
+            {
+                "transport": "zmq",
+                "local_address": adapter_endpoint,
+                "peer_address": sender_endpoint,
+            },
+            receive=True,
+            steps=2000,
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    time.sleep(0.3)
+    sender = subprocess.Popen(
+        _command(
+            sender_binary,
+            sender_sources,
+            sender_meta,
+            _parameters(sender_endpoint, bind=True),
+            receive=False,
+            steps=500,
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    sender_out, sender_err, sender_code = _communicate([sender])[0]
+    adapter_out, adapter_err, adapter_code = _communicate([adapter])[0]
+    receiver_out, receiver_err, receiver_code = _communicate([receiver])[0]
+
+    assert sender_code == 0, f"sender failed: {sender_err}{sender_out}"
+    assert adapter_code == 0, f"adapter failed: {adapter_err}{adapter_out}"
+    assert adapter_out.startswith("RECEIVED"), adapter_out
+    assert receiver_code == 0, f"receiver failed: {receiver_err}{receiver_out}"
     assert receiver_out.startswith("RECEIVED"), receiver_out

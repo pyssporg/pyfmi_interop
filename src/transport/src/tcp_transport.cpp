@@ -300,7 +300,7 @@ void extract_frames(TcpTransport::Impl& impl, TransportStats& stats) {
             return;
         }
         const std::byte* header = impl.rx_buffer.data();
-        if (read_u16(header + 6) != kWireHeaderSize) {
+        if (read_u16(header + 14) != kWireHeaderSize) {
             ++stats.format_errors;
             impl.rx_buffer.clear();
             disconnect_peer(impl);

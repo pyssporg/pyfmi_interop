@@ -153,6 +153,13 @@ def test_generated_model_frame_matches_python(tmp_path):
 
     assert cpp_frame_hex == python_frame_hex
 
+    # The envelope is v3 and topic first, so libzmq can filter on the prefix.
+    frame = bytes.fromhex(python_frame_hex)
+    assert frame[: wire.MODEL_ID_SIZE] == wire.model_id(model)
+    assert frame[wire.MODEL_ID_SIZE : wire.MODEL_ID_SIZE + 4] == wire.WIRE_MAGIC
+    assert int.from_bytes(frame[12:14], "little") == wire.WIRE_VERSION
+    assert int.from_bytes(frame[14:16], "little") == wire.HEADER_SIZE
+
 
 @pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake is not available")
 def test_generated_packed_frame_matches_python(tmp_path):
@@ -208,3 +215,9 @@ def test_generated_packed_frame_matches_python(tmp_path):
     ).hex()
 
     assert completed.stdout.strip() == expected
+
+    frame = bytes.fromhex(expected)
+    assert frame[: wire.MODEL_ID_SIZE] == wire.model_id(model)
+    assert frame[wire.MODEL_ID_SIZE : wire.MODEL_ID_SIZE + 4] == wire.WIRE_MAGIC
+    assert int.from_bytes(frame[12:14], "little") == wire.WIRE_VERSION
+    assert int.from_bytes(frame[14:16], "little") == wire.HEADER_SIZE

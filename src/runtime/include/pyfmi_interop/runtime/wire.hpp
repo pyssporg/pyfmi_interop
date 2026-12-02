@@ -13,10 +13,11 @@
 namespace pyfmi_interop {
 namespace wire {
 
-// Wire v2: 56-byte header, two extra uint16 fields (payload format and flags)
-// and a uint32 reserved field before the header CRC.
+// Wire v3: 56-byte header with the derived model id first, so a transport can
+// filter by topic without parsing the frame.  Magic, version, length, CRC,
+// payload format, flags and reserved follow the topic bytes.
 constexpr std::size_t kHeaderSize = 56;
-constexpr std::uint16_t kWireVersion = 2;
+constexpr std::uint16_t kWireVersion = 3;
 constexpr std::size_t kModelIdSize = 8;
 // The header CRC covers bytes [0, 52); it is never part of its own input.
 constexpr std::size_t kHeaderCrcOffset = 52;

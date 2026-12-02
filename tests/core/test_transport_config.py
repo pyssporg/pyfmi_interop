@@ -70,7 +70,8 @@ def test_packed_transport_descriptor_describes_the_parameter_contract(tmp_path):
         "failure_strategy",
     ]
     assert transport["role"] == packed_model["role"] == "sender"
-    assert transport["mode"] == packed_model["mode"] == "fan-out"
+    assert "mode" not in transport
+    assert "mode" not in packed_model
     assert re.fullmatch(r"[0-9a-f]{16}", transport["topic"])
     assert transport["topic"] == wire.model_id(model).hex()
     assert "env" not in transport
@@ -81,13 +82,15 @@ def test_packed_transport_descriptor_describes_the_parameter_contract(tmp_path):
     assert any(
         example.startswith("zmq://")
         and "role=sender" in example
-        and "mode=fan-out" in example
+        and "peer=" not in example
         for example in examples
     )
     assert any(
         example.startswith("zmq://")
         and "peer=" in example
         and "role=receiver" in example
-        and "mode=fan-out" in example
         for example in examples
     )
+    for example in examples:
+        assert "mode=" not in example
+        assert "owner=" not in example

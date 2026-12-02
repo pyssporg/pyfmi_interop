@@ -24,7 +24,7 @@ using pyfmi_interop::Direction;
 using pyfmi_interop::ModelRuntime;
 using pyfmi_interop::Transport;
 using pyfmi_interop::ByteSpan;
-using pyfmi_interop::ChannelMode;
+
 using pyfmi_interop::FailureStrategy;
 using pyfmi_interop::FillStrategy;
 using pyfmi_interop::QueueStrategy;
@@ -41,7 +41,7 @@ struct InstanceState {
     std::unique_ptr<Transport> transport;
     WireModelCodec* codec = nullptr;
     TransportRole role = TransportRole::None;
-    ChannelMode mode = ChannelMode::FanOut;
+
     QueueStrategy queue_strategy = QueueStrategy::Latest;
     std::uint32_t queue_capacity = 0;
     FillStrategy fill_strategy = FillStrategy::LastValid;
@@ -127,28 +127,21 @@ constexpr char kTransportError[] =
     "loopback, udp, tcp, unix, zmq";
 
 // Parameter values are deployment configuration: `transport`, `local_address`,
-// `peer_address`, and `failure_strategy` are the recognised keys.  Build-time
-// metadata (role and model-id topic) is baked into this resolver.
+// `peer_address`, and `failure_strategy` are the recognised keys.  The role and
+// the derived model-id topic are build metadata baked into this resolver.
 std::string resolve_transport_uri(
-    const ModelRuntime* model, TransportRole role, ChannelMode mode,
+    const ModelRuntime* model, TransportRole role,
     const std::array<std::uint8_t, wire::kModelIdSize>& model_id,
     std::string& error) {
     const std::string scheme = parameter_text(model, "transport");
     const std::string local = parameter_text(model, "local_address");
     const std::string peer = parameter_text(model, "peer_address");
-    const bool fan_in = mode == ChannelMode::FanIn;
 
     if (scheme.empty()) {
         error = kTransportError;
         return {};
     }
     if (scheme == "loopback") {
-        if (fan_in) {
-            error =
-                "channel mode 'fan-in' requires transport 'zmq'; "
-                "transport 'loopback' cannot carry it";
-            return {};
-        }
         return "loopback";
     }
     if (scheme != "udp" && scheme != "tcp" && scheme != "unix" &&
@@ -156,11 +149,6 @@ std::string resolve_transport_uri(
         error = "parameter 'transport' value '" + scheme +
                 "' is not accepted; accepted values: loopback, udp, tcp, "
                 "unix, zmq";
-        return {};
-    }
-    if (fan_in && scheme != "zmq") {
-        error = "channel mode 'fan-in' requires transport 'zmq'; transport '" +
-                scheme + "' cannot carry it";
         return {};
     }
     if (scheme == "zmq") {
@@ -179,59 +167,34 @@ std::string resolve_transport_uri(
                 break;
         }
         const bool is_adapter = role == TransportRole::Adapter;
-        const bool is_sender =
-            role == TransportRole::Sender || is_adapter;
-        const bool is_receiver =
-            role == TransportRole::Receiver || is_adapter;
         const bool has_local = !local.empty();
         const bool has_peer = !peer.empty();
-        if (is_adapter && (!has_local || !has_peer)) {
-            error =
-                "transport 'zmq' adapter requires both 'local_address' and "
-                "'peer_address'";
-            return {};
-        }
 
-        // Endpoint ownership is inferred from the supplied addresses for a
-        // one-way role: only local means this artifact binds, only peer means
-        // it connects.  With both supplied (the adapter case) the canonical
-        // mode arrangement applies: fan-out/single publishes on the local end,
-        // fan-in receives on it.
-        bool owner_local = false;
-        if ((is_sender || is_receiver) && !has_local && !has_peer) {
+        // Endpoint ownership is a deployment fact: `local_address` binds this
+        // artifact's endpoint and `peer_address` connects to the peer's bound
+        // endpoint.  A one-way role supplies exactly one of the two; an adapter
+        // binds its publish endpoint and connects its consume endpoint.
+        if (is_adapter) {
+            if (!has_local || !has_peer) {
+                error =
+                    "transport 'zmq' adapter requires both 'local_address' and "
+                    "'peer_address'";
+                return {};
+            }
+        } else if (has_local && has_peer) {
+            error =
+                "transport 'zmq' requires exactly one of 'local_address' "
+                "(bind) or 'peer_address' (connect)";
+            return {};
+        } else if (!has_local && !has_peer) {
             error =
                 "parameter 'local_address' or 'peer_address' is required for "
                 "transport 'zmq'";
             return {};
         }
-        if (has_local && !has_peer) {
-            owner_local = true;
-        } else if (!has_local && has_peer) {
-            owner_local = false;
-        } else if (has_local && has_peer) {
-            if (role == TransportRole::Receiver) {
-                owner_local = fan_in;
-            } else {
-                owner_local = !fan_in;
-            }
-        }
 
-        // A standalone publisher binds local under owner=local; an adapter uses
-        // local for publishing there, so its subscriber takes the peer end.
-        const bool publisher_binds = owner_local;
-        const bool subscriber_binds = is_adapter ? !owner_local : owner_local;
-        if ((is_sender && publisher_binds && !has_local) ||
-            (is_receiver && subscriber_binds && !has_local)) {
-            error = "parameter 'local_address' is required for transport 'zmq'";
-            return {};
-        }
-        if ((is_sender && !publisher_binds && !has_peer) ||
-            (is_receiver && !subscriber_binds && !has_peer)) {
-            error = "parameter 'peer_address' is required for transport 'zmq'";
-            return {};
-        }
-        const std::string effective_local =
-            local.empty() ? std::string("0.0.0.0:0") : local;
+        const std::string bind_endpoint =
+            has_local ? local : std::string("0.0.0.0:0");
         static constexpr char kHex[] = "0123456789abcdef";
         std::string topic;
         topic.reserve(model_id.size() * 2u);
@@ -239,22 +202,11 @@ std::string resolve_transport_uri(
             topic.push_back(kHex[(byte >> 4) & 0x0fu]);
             topic.push_back(kHex[byte & 0x0fu]);
         }
-        const char* mode_text = "fan-out";
-        if (mode == ChannelMode::Single) {
-            mode_text = "single";
-        } else if (fan_in) {
-            mode_text = "fan-in";
-        }
-        std::string uri = "zmq://" + effective_local + "?";
-        if (!peer.empty()) {
+        std::string uri = "zmq://" + bind_endpoint + "?";
+        if (has_peer) {
             uri += "peer=" + peer + "&";
         }
-        uri += std::string("role=") + role_text + "&topic=" + topic +
-               "&mode=" + mode_text;
-        if (is_sender || is_receiver) {
-            uri += std::string("&owner=") +
-                   (owner_local ? "local" : "peer");
-        }
+        uri += std::string("role=") + role_text + "&topic=" + topic;
         return uri;
     }
     if (local.empty()) {
@@ -535,7 +487,7 @@ fmi2Component fmi2Instantiate(fmi2String instanceName, fmi2Type fmuType,
     instance->codec = model->wire_codec();
     if (instance->codec != nullptr) {
         instance->role = instance->codec->transport_role();
-        instance->mode = instance->codec->channel_mode();
+
         instance->queue_strategy = instance->codec->queue_strategy();
         instance->queue_capacity = instance->codec->queue_capacity();
         instance->fill_strategy = instance->codec->fill_strategy();
@@ -641,8 +593,7 @@ fmi2Status fmi2ExitInitializationMode(fmi2Component c) {
 
         std::string uri_error;
         const std::string uri = resolve_transport_uri(
-            instance->model, instance->role, instance->mode,
-            instance->model_id, uri_error);
+            instance->model, instance->role, instance->model_id, uri_error);
         if (uri.empty()) {
             return report_error(
                 instance, "fmi2ExitInitializationMode: " +

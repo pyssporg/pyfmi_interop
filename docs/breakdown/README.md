@@ -2,7 +2,7 @@
 
 Current-state record of the `pyfmi_interop` build path.
 
-Start at [`INDEX.md`](INDEX.md); the children run intent, product, implementation, verification, then evolution (work) and the decision archive (history).
+Start at [`INDEX.md`](INDEX.md); the children run intent, product, implementation, and verification.
 
 ## Common tasks
 
@@ -14,9 +14,8 @@ Start at [`INDEX.md`](INDEX.md); the children run intent, product, implementatio
 | Find a build or runtime setting | [`INFO-004`](03-implementation/configuration-surface.md) |
 | Compose generated FMUs in an SSP/SSV | [`CP-007`](01-product/use-cases/use-case-compose-generated-fmus-in-an-ssp-ssv.md), [`CP-010`](01-product/transport-interface.md) |
 | Verify a contract or the test ladder | [`TEST-001`](04-verification/test-strategy.md), [`TEST-002`](04-verification/interop-matrix-for-generated-artifacts.md), [`TEST-009`](04-verification/intent-boundary-checks.md) |
-| Find a past decision | [`ID-*`](decisions/README.md) |
 
-IDs: `CP-` product interface or use case, `INFO-` current-state note, `TEST-` verification, `IMP-` work item, `ID-` archived decision.
+IDs: `CP-` product interface or use case, `INFO-` current-state note, `TEST-` verification.
 
 ## Excludes
 

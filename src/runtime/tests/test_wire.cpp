@@ -63,15 +63,15 @@ std::array<std::uint8_t, pyfmi_interop::wire::kModelIdSize> demo_model_id() {
 
 const std::string kModelIdHex = "21f94b8ffcd8e1d8";
 const std::string kEmptyFrameHex =
-    "50464d490200380021f94b8ffcd8e1d8"
-    "070000002a0000000000000000002a36fe9c9717"
+    "21f94b8ffcd8e1d8"
+    "50464d4903003800070000002a0000000000000000002a36fe9c9717"
     "00000000000000000000000000000000"
-    "32f54ad0";
+    "7f52fde8";
 const std::string kHelloFrameHex =
-    "50464d490200380021f94b8ffcd8e1d8"
-    "070000002a0000000000000000002a36fe9c9717"
+    "21f94b8ffcd8e1d8"
+    "50464d4903003800070000002a0000000000000000002a36fe9c9717"
     "0500000086a610360000000000000000"
-    "9faaa446"
+    "d20d137e"
     "68656c6c6f";
 
 std::string range_256() {
@@ -86,10 +86,10 @@ std::string range_256() {
 }
 
 const std::string kBoundaryFrameHex =
-    "50464d490200380021f94b8ffcd8e1d8"
-    "070000002a0000000000000000002a36fe9c9717"
+    "21f94b8ffcd8e1d8"
+    "50464d4903003800070000002a0000000000000000002a36fe9c9717"
     "00010000738c05290000000000000000"
-    "3a25e58f" + range_256();
+    "778252b7" + range_256();
 
 pyfmi_interop::wire::EncodeResult encode_demo(const std::string& payload,
                                               PayloadFormat format = PayloadFormat::Opaque) {
@@ -136,11 +136,11 @@ int main() {
     }
 
     if (pyfmi_interop::wire::kHeaderSize != 56 ||
-        pyfmi_interop::wire::kWireVersion != 2) {
-        return fail("v2 constants");
+        pyfmi_interop::wire::kWireVersion != 3) {
+        return fail("v3 constants");
     }
 
-    // Golden v2 frames (payload format protobuf).
+    // Golden v3 frames (payload format opaque).
     const auto empty = encode_demo("");
     if (!empty || to_hex(empty.frame) != kEmptyFrameHex) {
         return fail("golden empty frame");
@@ -158,6 +158,15 @@ int main() {
         return fail("golden 256-byte frame");
     }
 
+    // The topic is first: bytes [0, 8) are the model id, so a transport can
+    // subscribe to a prefix without parsing the envelope.
+    const auto encoded_id = demo_model_id();
+    if (!std::equal(encoded_id.begin(), encoded_id.end(), hello.frame.begin()) ||
+        !std::equal(encoded_id.begin(), encoded_id.end(), empty.frame.begin()) ||
+        !std::equal(encoded_id.begin(), encoded_id.end(), boundary.frame.begin())) {
+        return fail("encoded frame must start with the model id topic");
+    }
+
     // Round trip.
     const auto decoded = pyfmi_interop::wire::decode_frame(std::string_view(
         reinterpret_cast<const char*>(hello.frame.data()), hello.frame.size()));
@@ -165,7 +174,7 @@ int main() {
         return fail("decode hello");
     }
     if (decoded.frame.header.model_id != demo_model_id() ||
-        decoded.frame.header.wire_version != 2 ||
+        decoded.frame.header.wire_version != 3 ||
         decoded.frame.header.header_size != 56 ||
         decoded.frame.header.instance != 7 || decoded.frame.header.sequence != 42 ||
         decoded.frame.header.timestamp_ns != 1700000000000000000ULL ||
@@ -204,7 +213,7 @@ int main() {
     // targeted check is the one that fires.
     {
         auto bytes = hello.frame;
-        bytes[0] = 'X';
+        bytes[8] = 'X';
         refresh_header_crc(bytes);
         if (decode_error(bytes) != ErrorCode::InvalidMagic) {
             return fail("bad magic");
@@ -212,7 +221,7 @@ int main() {
     }
     {
         auto bytes = hello.frame;
-        write_u16(bytes, 4, 1);
+        write_u16(bytes, 12, 1);
         refresh_header_crc(bytes);
         if (decode_error(bytes) != ErrorCode::UnsupportedWireVersion) {
             return fail("v1 frame must be rejected");
@@ -220,7 +229,7 @@ int main() {
     }
     {
         auto bytes = hello.frame;
-        write_u16(bytes, 6, 48);
+        write_u16(bytes, 14, 48);
         refresh_header_crc(bytes);
         if (decode_error(bytes) != ErrorCode::InvalidHeaderSize) {
             return fail("bad header size");

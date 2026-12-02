@@ -409,23 +409,72 @@ def test_failure_strategy_is_one_fixed_parameter_off_the_wire(tmp_path):
     )
 
 
-# -- single mode and generated policy --------------------------------------
+# -- channel role and generated policy -------------------------------------
 
 
-def test_single_mode_reaches_model_json_codec_and_examples(tmp_path):
-    model = _model(Signal("y", 1, DataType.REAL, Direction.OUTPUT))
-    model_dir = generate_model(model, tmp_path / "gen", BuildConfig(mode="single"))
-    payload = json.loads((model_dir / "model.json").read_text(encoding="utf-8"))
-    source = (model_dir / "model_runtime.cpp").read_text(encoding="utf-8")
-    assert payload["mode"] == "single"
-    assert "pyfmi_interop::ChannelMode::Single" in source
+def test_role_is_derived_from_causality_and_only_narrowed(tmp_path):
+    cases = {
+        "sender": (Signal("u", 1, DataType.REAL, Direction.INPUT),),
+        "receiver": (Signal("y", 1, DataType.REAL, Direction.OUTPUT),),
+        "adapter": (
+            Signal("u", 1, DataType.REAL, Direction.INPUT),
+            Signal("y", 2, DataType.REAL, Direction.OUTPUT),
+        ),
+        "none": (Signal("p", 1, DataType.REAL, Direction.PARAMETER),),
+    }
+    for role, signals in cases.items():
+        name = f"role_{role}"
+        model = ModelDefinition(
+            name=name,
+            guid=deterministic_guid(name),
+            step_size_s=0.01,
+            signals=signals,
+        )
+        target = generate_model(model, tmp_path / role)
+        payload = json.loads((target / "model.json").read_text(encoding="utf-8"))
+        assert payload["role"] == role
+        assert "mode" not in payload
 
-    library = tmp_path / "lib.so"
-    library.write_bytes(b"fake")
-    destination = package_fmu(model_dir, library, tmp_path / "single.fmu")
-    with ZipFile(destination) as archive:
-        transport = json.loads(archive.read("resources/transport.json"))
-    assert any("mode=single" in example for example in transport["uri_examples"])
+    adapter = ModelDefinition(
+        name="role_narrow",
+        guid=deterministic_guid("role_narrow"),
+        step_size_s=0.01,
+        signals=cases["adapter"],
+    )
+    narrowed = generate_model(
+        adapter, tmp_path / "narrowed", BuildConfig(role="receiver")
+    )
+    assert (
+        json.loads((narrowed / "model.json").read_text(encoding="utf-8"))["role"]
+        == "receiver"
+    )
+
+    sender = ModelDefinition(
+        name="role_widen",
+        guid=deterministic_guid("role_widen"),
+        step_size_s=0.01,
+        signals=cases["sender"],
+    )
+    with pytest.raises(ValueError, match="widens"):
+        generate_model(sender, tmp_path / "widened", BuildConfig(role="receiver"))
+
+
+def test_adapter_role_is_sender_plus_receiver_and_mode_free(tmp_path):
+    model = _model(
+        Signal("u", 1, DataType.REAL, Direction.INPUT),
+        Signal("y", 2, DataType.REAL, Direction.OUTPUT),
+    )
+    target = generate_model(model, tmp_path / "adapter", BuildConfig(role="adapter"))
+    payload = json.loads((target / "model.json").read_text(encoding="utf-8"))
+    header = (target / "model_runtime.hpp").read_text(encoding="utf-8")
+    source = (target / "model_runtime.cpp").read_text(encoding="utf-8")
+
+    assert payload["role"] == "adapter"
+    assert "mode" not in payload
+    assert "bool publish(pyfmi_interop::Sample& sample) const override;" in header
+    assert "bool consume(const pyfmi_interop::Sample& sample) override;" in header
+    assert "return pyfmi_interop::TransportRole::Adapter;" in source
+    assert "ChannelMode" not in header + source
 
 
 def test_generated_codec_emits_queue_fill_and_signal_descriptors(tmp_path):

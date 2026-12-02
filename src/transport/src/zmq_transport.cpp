@@ -23,8 +23,6 @@ namespace {
 constexpr std::size_t kTopicBytes = 8;
 constexpr int kSendHighWaterMark = 4;
 constexpr int kReceiveHighWaterMark = 16;
-constexpr int kMonitorEvents =
-    ZMQ_EVENT_CONNECTED | ZMQ_EVENT_ACCEPTED | ZMQ_EVENT_HANDSHAKE_SUCCEEDED;
 
 [[noreturn]] void throw_last_zmq(const std::string& action) {
     const int error = zmq_errno();
@@ -69,91 +67,12 @@ std::string tcp_endpoint(const Endpoint& endpoint) {
     return "tcp://" + endpoint.host + ":" + std::to_string(endpoint.port);
 }
 
-// Fan-in subscription: one frame, '\x01' followed by the 8-byte model id.
-// Sent best-effort; EAGAIN before a peer attaches is expected and harmless.
-void send_subscription(void* xsub,
-                       const std::array<std::byte, kTopicBytes>& topic) {
-    std::array<std::byte, kTopicBytes + 1u> subscription;
-    subscription[0] = std::byte{0x01};
-    std::memcpy(subscription.data() + 1, topic.data(), topic.size());
-    (void)zmq_send(xsub, subscription.data(), subscription.size(), ZMQ_DONTWAIT);
-}
-
-bool is_peer_event(std::uint16_t event) {
-    return event == ZMQ_EVENT_CONNECTED || event == ZMQ_EVENT_ACCEPTED ||
-           event == ZMQ_EVENT_HANDSHAKE_SUCCEEDED;
-}
-
-// Drain the monitor queue without blocking.  A binding XSUB must resend its
-// subscription after every attach because libzmq never replays it to a late
-// peer.  Monitor frames are [event+value][endpoint string].
-void drain_monitor(void* monitor, void* xsub,
-                   const std::array<std::byte, kTopicBytes>& topic) {
-    if (monitor == nullptr || xsub == nullptr) {
-        return;
-    }
-    for (;;) {
-        zmq_msg_t event_frame;
-        if (zmq_msg_init(&event_frame) != 0) {
-            return;
-        }
-        if (zmq_msg_recv(&event_frame, monitor, ZMQ_DONTWAIT) < 0) {
-            zmq_msg_close(&event_frame);
-            return;
-        }
-
-        std::uint16_t event = 0;
-        const bool has_event = zmq_msg_size(&event_frame) >= sizeof(event);
-        if (has_event) {
-            std::memcpy(&event, zmq_msg_data(&event_frame), sizeof(event));
-        }
-        bool more = zmq_msg_more(&event_frame) != 0;
-        zmq_msg_close(&event_frame);
-
-        while (more) {
-            zmq_msg_t part;
-            if (zmq_msg_init(&part) != 0) {
-                return;
-            }
-            if (zmq_msg_recv(&part, monitor, ZMQ_DONTWAIT) < 0) {
-                zmq_msg_close(&part);
-                return;
-            }
-            more = zmq_msg_more(&part) != 0;
-            zmq_msg_close(&part);
-        }
-
-        if (has_event && is_peer_event(event)) {
-            send_subscription(xsub, topic);
-        }
-    }
-}
-
-// Consume the remaining parts of a multipart message, if any.  Used after a
-// message has already been rejected so its tail never becomes a stray topic.
-void drain_remainder(void* socket) {
-    for (;;) {
-        zmq_msg_t message;
-        if (zmq_msg_init(&message) != 0) {
-            return;
-        }
-        const int count = zmq_msg_recv(&message, socket, ZMQ_DONTWAIT);
-        const bool more = count >= 0 && zmq_msg_more(&message) != 0;
-        zmq_msg_close(&message);
-        if (count < 0 || !more) {
-            return;
-        }
-    }
-}
-
 }  // namespace
 
 struct ZmqTransport::Impl {
     void* context = nullptr;
     void* publisher = nullptr;
     void* subscriber = nullptr;
-    void* monitor = nullptr;
-    std::string monitor_endpoint;
     std::array<std::byte, kTopicBytes> topic {};
     std::deque<std::vector<std::byte>> inbox;
 };
@@ -183,32 +102,21 @@ void ZmqTransport::initialize(const std::string& uri) {
         throw TransportError("zmq transport: role '" + role +
                              "' must be sender, receiver or adapter");
     }
-    const std::string mode = parsed.mode.value_or("fan-out");
-    const bool fan_in = mode == "fan-in";
     const bool is_adapter = role == "adapter";
     const bool is_sender = role == "sender" || is_adapter;
     const bool is_receiver = role == "receiver" || is_adapter;
+    if (is_adapter && !parsed.peer) {
+        throw TransportError(
+            "zmq transport: an adapter binds 'local_address' and connects "
+            "'peer_address'");
+    }
 
-    bool publisher_binds = false;
-    bool subscriber_binds = false;
-    if (!parsed.owner) {
-        // Canonical layout: fan-out/single binds the publisher and connects the
-        // receiver; fan-in binds the XSUB receiver and connects the sender.
-        publisher_binds = !fan_in;
-        subscriber_binds = fan_in;
-    } else {
-        const bool owner_local = *parsed.owner == "local";
-        publisher_binds = owner_local;
-        // A receiver owns its subscription end under owner=local; an adapter
-        // already publishes from the local end, so its subscriber connects.
-        subscriber_binds = is_adapter ? !owner_local : owner_local;
-    }
-    const bool publisher_connects = is_sender && !publisher_binds;
-    const bool subscriber_connects = is_receiver && !subscriber_binds;
-    if ((publisher_connects || subscriber_connects) && !parsed.peer) {
-        throw TransportError("zmq transport: role '" + role + "' in " + mode +
-                             " mode requires a peer endpoint");
-    }
+    // `local_address` is the bind endpoint; `peer_address` is the connect
+    // endpoint.  One-way roles bind when no peer is given and connect when one
+    // is.  An adapter publishes from its bound endpoint and subscribes to the
+    // peer's bound endpoint.
+    const bool publisher_binds = is_sender && (is_adapter || !parsed.peer);
+    const bool subscriber_binds = is_receiver && !is_adapter && !parsed.peer;
 
     impl_->topic = decode_topic(*parsed.topic);
 
@@ -219,20 +127,15 @@ void ZmqTransport::initialize(const std::string& uri) {
 
     try {
         if (is_sender) {
-            // A binding fan-in sender is an XPUB so connecting XSUBs can send
-            // their subscriptions; every other publisher form is a PUB.
-            const bool xpub = fan_in && publisher_binds;
-            impl_->publisher =
-                zmq_socket(impl_->context, xpub ? ZMQ_XPUB : ZMQ_PUB);
+            impl_->publisher = zmq_socket(impl_->context, ZMQ_PUB);
             if (impl_->publisher == nullptr) {
-                throw_last_zmq(xpub ? "cannot create XPUB socket"
-                                    : "cannot create PUB socket");
+                throw_last_zmq("cannot create PUB socket");
             }
             set_socket_option(impl_->publisher, ZMQ_SNDHWM, kSendHighWaterMark,
                               "ZMQ_SNDHWM");
             set_socket_option(impl_->publisher, ZMQ_LINGER, 0, "ZMQ_LINGER");
-            const std::string endpoint = tcp_endpoint(
-                publisher_binds ? parsed.bind : *parsed.peer);
+            const std::string endpoint =
+                tcp_endpoint(publisher_binds ? parsed.bind : *parsed.peer);
             if (publisher_binds) {
                 if (zmq_bind(impl_->publisher, endpoint.c_str()) != 0) {
                     throw_last_zmq("bind " + endpoint);
@@ -242,69 +145,28 @@ void ZmqTransport::initialize(const std::string& uri) {
             }
         }
         if (is_receiver) {
-            if (fan_in) {
-                impl_->subscriber = zmq_socket(impl_->context, ZMQ_XSUB);
-                if (impl_->subscriber == nullptr) {
-                    throw_last_zmq("cannot create XSUB socket");
+            impl_->subscriber = zmq_socket(impl_->context, ZMQ_SUB);
+            if (impl_->subscriber == nullptr) {
+                throw_last_zmq("cannot create SUB socket");
+            }
+            set_socket_option(impl_->subscriber, ZMQ_RCVHWM, kReceiveHighWaterMark,
+                              "ZMQ_RCVHWM");
+            set_socket_option(impl_->subscriber, ZMQ_LINGER, 0, "ZMQ_LINGER");
+            // The wire envelope starts with the 8-byte model id, so the topic
+            // filter is a prefix subscription; libzmq moves and filters bytes
+            // without this transport parsing a frame.
+            if (zmq_setsockopt(impl_->subscriber, ZMQ_SUBSCRIBE,
+                               impl_->topic.data(), impl_->topic.size()) != 0) {
+                throw_last_zmq("setsockopt ZMQ_SUBSCRIBE");
+            }
+            const std::string endpoint =
+                tcp_endpoint(subscriber_binds ? parsed.bind : *parsed.peer);
+            if (subscriber_binds) {
+                if (zmq_bind(impl_->subscriber, endpoint.c_str()) != 0) {
+                    throw_last_zmq("bind " + endpoint);
                 }
-                set_socket_option(impl_->subscriber, ZMQ_RCVHWM,
-                                  kReceiveHighWaterMark, "ZMQ_RCVHWM");
-                set_socket_option(impl_->subscriber, ZMQ_LINGER, 0, "ZMQ_LINGER");
-                // The monitor must exist before bind or connect: a binding
-                // socket reports peers as ACCEPTED and a connecting socket as
-                // CONNECTED, and the subscription must be replayed once the
-                // handshake completes.
-                impl_->monitor_endpoint =
-                    "inproc://pyfmi_interop-zmq-monitor-" +
-                    std::to_string(
-                        reinterpret_cast<std::uintptr_t>(impl_.get()));
-                if (zmq_socket_monitor(impl_->subscriber,
-                                       impl_->monitor_endpoint.c_str(),
-                                       kMonitorEvents) != 0) {
-                    throw_last_zmq("zmq_socket_monitor");
-                }
-                impl_->monitor = zmq_socket(impl_->context, ZMQ_PAIR);
-                if (impl_->monitor == nullptr) {
-                    throw_last_zmq("cannot create monitor PAIR socket");
-                }
-                set_socket_option(impl_->monitor, ZMQ_LINGER, 0, "ZMQ_LINGER");
-                if (zmq_connect(impl_->monitor,
-                                impl_->monitor_endpoint.c_str()) != 0) {
-                    throw_last_zmq("connect " + impl_->monitor_endpoint);
-                }
-                const std::string endpoint = tcp_endpoint(
-                    subscriber_binds ? parsed.bind : *parsed.peer);
-                if (subscriber_binds) {
-                    if (zmq_bind(impl_->subscriber, endpoint.c_str()) != 0) {
-                        throw_last_zmq("bind " + endpoint);
-                    }
-                } else if (zmq_connect(impl_->subscriber, endpoint.c_str()) != 0) {
-                    throw_last_zmq("connect " + endpoint);
-                }
-                // Best-effort initial subscription; the monitor replays it if
-                // no peer had attached yet.
-                send_subscription(impl_->subscriber, impl_->topic);
-            } else {
-                impl_->subscriber = zmq_socket(impl_->context, ZMQ_SUB);
-                if (impl_->subscriber == nullptr) {
-                    throw_last_zmq("cannot create SUB socket");
-                }
-                set_socket_option(impl_->subscriber, ZMQ_RCVHWM,
-                                  kReceiveHighWaterMark, "ZMQ_RCVHWM");
-                set_socket_option(impl_->subscriber, ZMQ_LINGER, 0, "ZMQ_LINGER");
-                if (zmq_setsockopt(impl_->subscriber, ZMQ_SUBSCRIBE,
-                                   impl_->topic.data(), impl_->topic.size()) != 0) {
-                    throw_last_zmq("setsockopt ZMQ_SUBSCRIBE");
-                }
-                const std::string endpoint = tcp_endpoint(
-                    subscriber_binds ? parsed.bind : *parsed.peer);
-                if (subscriber_binds) {
-                    if (zmq_bind(impl_->subscriber, endpoint.c_str()) != 0) {
-                        throw_last_zmq("bind " + endpoint);
-                    }
-                } else if (zmq_connect(impl_->subscriber, endpoint.c_str()) != 0) {
-                    throw_last_zmq("connect " + endpoint);
-                }
+            } else if (zmq_connect(impl_->subscriber, endpoint.c_str()) != 0) {
+                throw_last_zmq("connect " + endpoint);
             }
         }
     } catch (...) {
@@ -316,14 +178,6 @@ void ZmqTransport::initialize(const std::string& uri) {
 }
 
 void ZmqTransport::finalize() {
-    if (impl_->subscriber != nullptr && !impl_->monitor_endpoint.empty()) {
-        (void)zmq_socket_monitor(impl_->subscriber, nullptr, 0);
-    }
-    if (impl_->monitor != nullptr) {
-        (void)zmq_close(impl_->monitor);
-        impl_->monitor = nullptr;
-    }
-    impl_->monitor_endpoint.clear();
     if (impl_->publisher != nullptr) {
         (void)zmq_close(impl_->publisher);
         impl_->publisher = nullptr;
@@ -345,45 +199,20 @@ bool ZmqTransport::send(ByteSpan frame) {
             "zmq transport: send requires a publisher socket (role sender or adapter)");
     }
 
-    zmq_msg_t topic_message;
-    if (zmq_msg_init_size(&topic_message, impl_->topic.size()) != 0) {
-        throw_last_zmq("cannot allocate topic frame");
-    }
-    std::memcpy(zmq_msg_data(&topic_message), impl_->topic.data(),
-                impl_->topic.size());
-
-    zmq_msg_t frame_message;
-    if (zmq_msg_init_size(&frame_message, frame.size()) != 0) {
+    // One socket call moves the whole wire frame.  The envelope already starts
+    // with the topic, so no separate topic frame exists to become orphaned.
+    const int sent = zmq_send(impl_->publisher, frame.data(), frame.size(),
+                              ZMQ_DONTWAIT);
+    if (sent < 0) {
         const int error = zmq_errno();
-        zmq_msg_close(&topic_message);
-        throw TransportError("zmq transport: cannot allocate payload frame: " +
-                             std::string(zmq_strerror(error)));
-    }
-    if (!frame.empty()) {
-        std::memcpy(zmq_msg_data(&frame_message), frame.data(), frame.size());
-    }
-
-    if (zmq_msg_send(&topic_message, impl_->publisher,
-                     ZMQ_SNDMORE | ZMQ_DONTWAIT) < 0) {
-        const int error = zmq_errno();
-        zmq_msg_close(&topic_message);
-        zmq_msg_close(&frame_message);
         if (error == EAGAIN || error == EWOULDBLOCK) {
+            // No peer attached or the send high-water mark is reached.  This is
+            // the recoverable peer-unavailable class, never a partial frame.
             return false;
         }
-        throw TransportError("zmq transport: send topic frame: " +
+        throw TransportError("zmq transport: send: " +
                              std::string(zmq_strerror(error)));
     }
-
-    // The topic frame is already queued, so a failure here leaves a partial
-    // multipart that cannot be recalled: fail loudly instead of continuing.
-    if (zmq_msg_send(&frame_message, impl_->publisher, ZMQ_DONTWAIT) < 0) {
-        const int error = zmq_errno();
-        zmq_msg_close(&frame_message);
-        throw TransportError("zmq transport: send payload frame: " +
-                             std::string(zmq_strerror(error)));
-    }
-
     ++stats_.frames_sent;
     return true;
 }
@@ -394,73 +223,27 @@ void ZmqTransport::fill_inbox() {
             "zmq transport: receive requires a subscriber socket (role receiver or adapter)");
     }
 
-    // Replay the fan-in subscription when a peer attaches, then read data.
-    drain_monitor(impl_->monitor, impl_->subscriber, impl_->topic);
-
     for (;;) {
-        zmq_msg_t topic_message;
-        if (zmq_msg_init(&topic_message) != 0) {
-            throw_last_zmq("cannot allocate topic frame");
+        zmq_msg_t message;
+        if (zmq_msg_init(&message) != 0) {
+            throw_last_zmq("cannot allocate receive frame");
         }
-        if (zmq_msg_recv(&topic_message, impl_->subscriber, ZMQ_DONTWAIT) < 0) {
+        if (zmq_msg_recv(&message, impl_->subscriber, ZMQ_DONTWAIT) < 0) {
             const int error = zmq_errno();
-            zmq_msg_close(&topic_message);
+            zmq_msg_close(&message);
             if (error == EAGAIN || error == EWOULDBLOCK) {
                 break;
             }
-            throw TransportError("zmq transport: receive topic frame: " +
+            throw TransportError("zmq transport: receive: " +
                                  std::string(zmq_strerror(error)));
         }
 
-        const bool has_payload = zmq_msg_more(&topic_message) != 0;
-        const bool topic_matches =
-            zmq_msg_size(&topic_message) == impl_->topic.size() &&
-            std::memcmp(zmq_msg_data(&topic_message), impl_->topic.data(),
-                        impl_->topic.size()) == 0;
-        zmq_msg_close(&topic_message);
-
-        if (!has_payload) {
-            // A single-frame message has no tail to drain; draining here would
-            // consume the head of the next queued message instead.  It is not a
-            // frame the delivery layer can use.
-            ++stats_.format_errors;
-            continue;
+        std::vector<std::byte> frame(zmq_msg_size(&message));
+        if (!frame.empty()) {
+            std::memcpy(frame.data(), zmq_msg_data(&message), frame.size());
         }
-        if (!topic_matches) {
-            drain_remainder(impl_->subscriber);
-            ++stats_.format_errors;
-            continue;
-        }
-
-        zmq_msg_t frame_message;
-        if (zmq_msg_init(&frame_message) != 0) {
-            throw_last_zmq("cannot allocate payload frame");
-        }
-        if (zmq_msg_recv(&frame_message, impl_->subscriber, ZMQ_DONTWAIT) < 0) {
-            const int error = zmq_errno();
-            zmq_msg_close(&frame_message);
-            if (error == EAGAIN || error == EWOULDBLOCK) {
-                break;
-            }
-            throw TransportError("zmq transport: receive payload frame: " +
-                                 std::string(zmq_strerror(error)));
-        }
-
-        const bool extra_frames = zmq_msg_more(&frame_message) != 0;
-        std::vector<std::byte> payload(zmq_msg_size(&frame_message));
-        if (!payload.empty()) {
-            std::memcpy(payload.data(), zmq_msg_data(&frame_message),
-                        payload.size());
-        }
-        zmq_msg_close(&frame_message);
-
-        if (extra_frames) {
-            drain_remainder(impl_->subscriber);
-            ++stats_.format_errors;
-            continue;
-        }
-
-        impl_->inbox.push_back(std::move(payload));
+        zmq_msg_close(&message);
+        impl_->inbox.push_back(std::move(frame));
     }
 }
 

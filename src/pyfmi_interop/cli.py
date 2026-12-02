@@ -16,7 +16,6 @@ from . import __version__
 from .builder import build_model
 from .codegen import generate_model
 from .core import BuildConfig
-from .core.channel import MODES
 from .core.delivery import (
     DEFAULT_FILL,
     DEFAULT_QUEUE,
@@ -80,12 +79,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=ROLES,
         default=None,
         help="Narrow the role derived from FMI causality.",
-    )
-    generate_parser.add_argument(
-        "--mode",
-        choices=MODES,
-        default="fan-out",
-        help="Build-time channel mode (default: fan-out).",
     )
     generate_parser.add_argument(
         "--queue",
@@ -164,7 +157,6 @@ def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             BuildConfig(
                 serialization=args.serialization,
                 role=args.role,
-                mode=args.mode,
                 queue=args.queue,
                 queue_capacity=args.queue_capacity,
                 fill=args.fill,

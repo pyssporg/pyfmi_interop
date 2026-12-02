@@ -1,10 +1,12 @@
 """Versioned, CRC-protected envelope around a payload.
 
-Wire version 2 fixes a 56-byte little-endian header and adds an explicit
-``payload_format`` tag so a decoder can tell opaque bytes (``0``), a protobuf
-payload (``1``), and a packed payload (``2``) apart.  The envelope is packed
-with :mod:`struct` (standard sizes, no padding, no alignment requirement) and
-never parses the payload.
+Wire version 3 fixes a 56-byte little-endian header.  The first eight bytes are
+the derived model id, so a transport can filter frames by topic without
+interpreting them; the rest carries magic, version, the format tag, lengths,
+CRCs and sequencing.  The explicit ``payload_format`` tag lets a decoder tell
+opaque bytes (``0``), a protobuf payload (``1``), and a packed payload (``2``)
+apart.  The envelope is packed with :mod:`struct` (standard sizes, no padding,
+no alignment requirement) and never parses the payload.
 
 Encoding is deterministic: equal model, payload, instance, sequence, format,
 and timestamp produce byte-identical frames.  The codec never reads the clock;
@@ -50,11 +52,11 @@ __all__ = [
     "model_id",
 ]
 
-#: ASCII magic at offset 0: "PyFmi Interop".
+#: ASCII magic at offset 8: "PyFmi Interop".
 WIRE_MAGIC = b"PFMI"
 
 #: Envelope format version.  Bump only with an incompatible layout change.
-WIRE_VERSION = 2
+WIRE_VERSION = 3
 
 #: Length of the derived model id.
 MODEL_ID_SIZE = 8
@@ -68,10 +70,10 @@ class PayloadFormat(IntEnum):
     PACKED = 2
 
 
-#: Header fields before the header CRC: magic, version, header size, model id,
-#: instance, sequence, timestamp, payload length, payload CRC, payload format,
-#: flags, reserved.
-_PREFIX = struct.Struct("<4sHH8sIQQIIHHI")
+#: Header fields before the header CRC: model id (topic first), magic, version,
+#: header size, instance, sequence, timestamp, payload length, payload CRC,
+#: payload format, flags, reserved.
+_PREFIX = struct.Struct("<8s4sHHIQQIIHHI")
 #: The trailing header CRC32 field.
 _U32 = struct.Struct("<I")
 
@@ -175,7 +177,7 @@ def encode(
     timestamp_ns: int,
     payload_format: int | PayloadFormat = PayloadFormat.OPAQUE,
 ) -> bytes:
-    """Wrap ``payload`` in a v2 header and return the complete frame.
+    """Wrap ``payload`` in a v3 header and return the complete frame.
 
     ``instance`` must fit uint32; ``sequence`` and ``timestamp_ns`` must fit
     uint64, and the payload must fit uint32.  ``payload_format`` must be one of
@@ -199,10 +201,10 @@ def encode(
 
     payload_crc32 = zlib.crc32(body) & 0xFFFFFFFF
     prefix = _PREFIX.pack(
+        model_id(model),
         WIRE_MAGIC,
         WIRE_VERSION,
         HEADER_SIZE,
-        model_id(model),
         instance,
         sequence,
         timestamp_ns,
@@ -217,7 +219,7 @@ def encode(
 
 
 def decode(buf: bytes | bytearray | memoryview) -> DecodedFrame:
-    """Validate ``buf`` as one v2 frame and return its header and payload.
+    """Validate ``buf`` as one v3 frame and return its header and payload.
 
     Checks, in order: fixed-header truncation, magic, wire version, header
     size, flags, reserved, header CRC32, payload format, declared length,
@@ -272,10 +274,10 @@ def _parse_header(view: memoryview) -> Header:
         raise TruncatedFrame("buffer is too short to contain a header") from exc
 
     (
+        raw_model_id,
         magic,
         wire_version,
         header_size,
-        raw_model_id,
         instance,
         sequence,
         timestamp_ns,

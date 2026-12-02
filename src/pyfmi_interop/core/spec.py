@@ -6,8 +6,8 @@ composition layer is the producer of a ``ModelSpec``; the generator does not
 parse a source dialect.
 
 ``BuildConfig`` carries the choices that belong to a generation run rather than
-to the interface itself: the serialization backend, the wire role, the channel
-mode and the adapter prefix.
+to the interface itself: the serialization backend, the wire role, and the
+receiver and fill delivery policies.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from .channel import validate_mode
 from .delivery import (
     DEFAULT_FILL,
     DEFAULT_QUEUE,
@@ -35,14 +34,11 @@ class BuildConfig:
 
     serialization: str = "protobuf"
     role: str | None = None  # None = derive from causality
-    prefix: str | None = None  # adapter naming override, ignored by the interop facade
-    mode: str = "fan-out"  # build-time channel mode
     queue: str = DEFAULT_QUEUE  # receiver delivery path
     queue_capacity: int = DEFAULT_QUEUE_CAPACITY
     fill: str = DEFAULT_FILL  # gap fill
 
     def __post_init__(self) -> None:
-        validate_mode(self.mode)
         validate_queue(self.queue)
         validate_fill(self.fill)
         validate_queue_capacity(self.queue, self.queue_capacity)
@@ -83,7 +79,6 @@ class ModelSpec:
             interface=self.interface,
             role=options.role,
             serialization=options.serialization,
-            mode=options.mode,
             queue=options.queue,
             queue_capacity=options.queue_capacity,
             fill=options.fill,

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+
+import pytest
 
 from pyfmi_interop import cli
 from pyfmi_interop.codegen import generate_model
@@ -80,7 +83,8 @@ def test_generate_from_model_json(tmp_path, capsys):
     assert (out_dir / "CMakeLists.txt").is_file()
     assert (out_dir / "model.json").is_file()
     model_json = json.loads((out_dir / "model.json").read_text(encoding="utf-8"))
-    assert model_json["mode"] == "fan-out"
+    assert model_json["role"] == "adapter"
+    assert "mode" not in model_json
 
 
 def test_generate_with_an_explicit_serialization(tmp_path, capsys):
@@ -106,9 +110,9 @@ def test_generate_with_an_explicit_serialization(tmp_path, capsys):
     assert '"format": "packed"' in (out_dir / "wire.json").read_text(encoding="utf-8")
 
 
-def test_generate_with_an_explicit_channel_mode(tmp_path, capsys):
+def test_generate_with_an_explicit_role(tmp_path, capsys):
     path = write_fixture(tmp_path)
-    out_dir = tmp_path / "fan_in"
+    out_dir = tmp_path / "receiver"
 
     assert (
         cli.main(
@@ -118,20 +122,34 @@ def test_generate_with_an_explicit_channel_mode(tmp_path, capsys):
                 str(path),
                 "--out",
                 str(out_dir),
-                "--mode",
-                "fan-in",
+                "--role",
+                "receiver",
             ]
         )
         == 0
     )
     assert "Generated model sources at" in capsys.readouterr().out
     model_json = json.loads((out_dir / "model.json").read_text(encoding="utf-8"))
-    assert model_json["mode"] == "fan-in"
-    source = (out_dir / "model_runtime.cpp").read_text(encoding="utf-8")
-    assert "return pyfmi_interop::ChannelMode::FanIn;" in source
+    assert model_json["role"] == "receiver"
+    assert "mode" not in model_json
 
 
-def test_generate_with_delivery_and_single_mode(tmp_path, capsys):
+def test_generate_has_no_mode_flag(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["generate", "--help"])
+    help_text = capsys.readouterr().out
+    assert re.search(r"--mode\b", help_text) is None
+    for option in ("--serialization", "--role", "--queue", "--queue-capacity", "--fill"):
+        assert option in help_text
+
+    args = cli.build_parser().parse_args(
+        ["generate", "--model-json", "model.json", "--out", "out"]
+    )
+    assert not hasattr(args, "mode")
+    assert args.role is None
+
+
+def test_generate_with_delivery(tmp_path, capsys):
     path = write_fixture(tmp_path)
     out_dir = tmp_path / "delivery"
 
@@ -143,8 +161,6 @@ def test_generate_with_delivery_and_single_mode(tmp_path, capsys):
                 str(path),
                 "--out",
                 str(out_dir),
-                "--mode",
-                "single",
                 "--queue",
                 "fifo-error",
                 "--queue-capacity",
@@ -157,14 +173,17 @@ def test_generate_with_delivery_and_single_mode(tmp_path, capsys):
     )
     assert "Generated model sources at" in capsys.readouterr().out
     model_json = json.loads((out_dir / "model.json").read_text(encoding="utf-8"))
-    assert model_json["mode"] == "single"
-    assert model_json["queue"] == "fifo-error"
-    assert model_json["queue_capacity"] == 7
-    assert model_json["fill"] == "null"
+    assert model_json["role"] == "adapter"
+    assert (model_json["queue"], model_json["queue_capacity"], model_json["fill"]) == (
+        "fifo-error",
+        7,
+        "null",
+    )
+    assert "mode" not in model_json
     source = (out_dir / "model_runtime.cpp").read_text(encoding="utf-8")
-    assert "return pyfmi_interop::ChannelMode::Single;" in source
     assert "return pyfmi_interop::QueueStrategy::FifoError;" in source
     assert "return pyfmi_interop::FillStrategy::Null;" in source
+    assert "ChannelMode" not in source
 
 
 def test_missing_model_json_is_an_error(tmp_path, capsys):

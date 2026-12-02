@@ -11,17 +11,15 @@
 namespace pyfmi_interop {
 namespace transport {
 
-// ZeroMQ PUB/SUB transport.  One ZMQ message is a two-frame multipart: the
-// 8-byte model id (the subscription topic) followed by the unchanged wire
-// frame.  The URI must be `zmq://<bind>:<port>?role=...&topic=<16 hex>` with
-// `mode=single|fan-out|fan-in` (default fan-out), an optional
-// `owner=local|peer`, and a `peer=` on any connecting side.  Without `owner`
-// the canonical layout applies: fan-out binds the PUB, while fan-in binds an
-// XSUB receiver and replays its subscription through a socket monitor whenever
-// a peer attaches.  With `owner`, the named endpoint is bound and the other is
-// connected; a fan-in sender that binds uses XPUB so connecting XSUBs can send
-// subscriptions.  Every call is non-blocking; receive returns the oldest queued
-// frame, keeping younger frames queued, and the header stays free of zmq.h.
+// ZeroMQ PUB/SUB transport.  One ZMQ message is the unchanged wire frame: the
+// envelope starts with the 8-byte model id, so the SUB socket subscribes to
+// that prefix and libzmq filters without this transport parsing bytes.  The
+// URI is `zmq://<bind>:<port>?role=sender|receiver|adapter&topic=<16 hex>` with
+// an optional `peer=<host>:<port>`.  `local_address` binds; `peer_address`
+// connects.  A one-way role binds with no peer and connects with one; an
+// adapter binds its publisher and connects its subscriber.  Every call is
+// non-blocking; receive returns the oldest queued frame, keeping younger frames
+// queued, and the header stays free of zmq.h.
 class ZmqTransport final : public Transport {
 public:
     ZmqTransport();
