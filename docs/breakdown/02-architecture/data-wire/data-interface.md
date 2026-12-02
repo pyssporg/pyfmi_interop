@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator choosing a payload uses this node to know which formats exist and what a peer must decode; without it, the bytes on the wire are guessed.
+The maintainer changing the payload path uses this node to see which formats exist, how wire fields are numbered, and what a peer must decode; without it, the bytes on the wire are guessed.
 
 ---
 

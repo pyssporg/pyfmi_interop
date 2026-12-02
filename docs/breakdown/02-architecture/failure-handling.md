@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator diagnosing a failed build or run uses this node to know which stage failed and whether the class is recoverable; without it, a rebuild is attempted for a deployment error.
+The maintainer placing a new error uses this node to see which plane owns the trigger and whether the class is fatal or recoverable; without it, a deployment error triggers a rebuild or a wire error disappears.
 
 ---
 

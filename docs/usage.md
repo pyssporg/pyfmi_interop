@@ -231,7 +231,7 @@ peer_address  = 127.0.0.1:5556
 A port of `0` asks the OS for an ephemeral port. A missing or empty `transport`
 value for a non-`none` role is an error at `fmi2ExitInitializationMode`, never
 a loopback default. These parameters are initialization configuration and never
-wire fields; the write window is stated once in `docs/breakdown/01-product/transport-interface.md`.
+wire fields; the write window is stated once in `docs/breakdown/02-architecture/channel-transport/transport-interface.md`.
 Runtime behaviour belongs in `in` ports (`causality="input"`), not parameters.
 The full grammar, framing, and validation rules are in `docs/wire.md`.
 

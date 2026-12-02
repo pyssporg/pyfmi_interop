@@ -12,11 +12,12 @@ generated C++17 model, built against the static runtime and packaged as an FMI
 adapter artifact is gone: `role=adapter` is the sender and receiver parts of the
 same runtime, not a second implementation.
 
-The product contract is organized in four planes: **data** owns the payload and
-its wire field numbering, **channel** owns role, direction, and topic,
-**transport** owns endpoints and byte movement, and **delivery** owns queue,
-fill, and failure policy. Only serialization and transport are chosen at run
-time; role and delivery are baked into each artifact.
+The product contract is organized in three planes: **data** owns the payload and
+its wire field numbering, **channel** owns role, direction, and topic, and
+**transport** owns endpoints and byte movement. Delivery — queue, fill, and
+failure policy — is build-time behavior on the channel/data path, not a fourth
+runtime seam. Only serialization and transport are chosen at run time; role and
+delivery are baked into each artifact.
 
 ## Layers
 
@@ -186,9 +187,9 @@ recoverable; fill and queue policy are fatal.
 The repository defines the wire frame, not a protocol. Byte transports
 (`loopback`, `udp`, `tcp`, `unix`, `zmq`) carry the frame; this tree ships the
 `Transport` interface and those registered backends, and no protocol binding. A
-transport is selected at run time from the URI scheme by `make_transport()`; an
-unknown scheme throws `TransportError` listing the registered names rather than
-substituting another transport.
+transport is selected at run time from the `transport` parameter by
+`make_transport()`; an unknown or empty name for a non-`none` role fails
+`fmi2ExitInitializationMode` rather than substituting another transport.
 
 The transport seam returns the oldest queued frame and leaves younger frames
 queued; the runtime delivery strategy decides whether to apply the newest

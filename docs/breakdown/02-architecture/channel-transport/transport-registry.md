@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator wiring a generated FMU to a peer uses this leaf to see which endpoint parameter binds or connects and how ZMQ filters frames; without it, a missing endpoint looks like a silent loopback success.
+The maintainer changing a backend or endpoint rule uses this node to see the registered names, which parameter binds or connects, and how ZMQ filters frames; without it, a missing endpoint looks like a silent loopback success.
 
 ---
 

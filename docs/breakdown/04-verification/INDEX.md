@@ -9,7 +9,6 @@ summary: The test ladder and the default gate that prove generated sources, the 
 
 <!-- pb:index:start -->
 <!-- GENERATED FILE — do not edit. Regenerate with `pb registers`. -->
-- **INFO-003** [Value-reference and wire-field namespaces](value-reference-and-wire-field-namespaces.md) — FMI value references are zero-based declaration order with parameters included, while wire fields are 1..n over input/output signals only.
 - **TEST-001** [Test strategy](test-strategy.md) — Seven pytest markers grade the fault class; generated sources, the native build, and the packed FMU are the artifacts under test.
 - **TEST-002** [Interop matrix for generated artifacts](interop-matrix-for-generated-artifacts.md) — Sender, receiver, and adapter FMUs built from one interface exchange frames over ZMQ in both endpoint-ownership arrangements.
 - **TEST-003** [Wire and envelope conformance](wire-and-envelope-conformance.md) — Verifies the v3 56-byte envelope, model id, payload format tag, CRCs, and payload backends on generated artifacts.

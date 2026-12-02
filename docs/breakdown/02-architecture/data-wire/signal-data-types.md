@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator mapping a signal to an FMI variable and a peer decoder uses this leaf to see the legal types and their wire forms; without it, a value passes the build but cannot round-trip through the other facade.
+The maintainer adding or mapping a signal uses this node to see the legal data types and their FMI and wire encodings; without it, a value passes the build but cannot round-trip through the other facade.
 
 ---
 

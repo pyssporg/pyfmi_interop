@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator decoding a frame or implementing a peer uses this leaf to see the exact envelope bytes and model-id derivation; without it, a decoder guesses offsets and silently rejects or misreads frames.
+The maintainer changing framing or implementing a peer uses this node to see the exact envelope bytes and model-id derivation; without it, a decoder guesses offsets and silently rejects or misreads frames.
 
 ---
 

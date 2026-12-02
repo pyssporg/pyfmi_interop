@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator tuning a step or diagnosing a failed run uses this leaf to see where queue, fill, failure, and diagnostics live; without it, the same policy appears to differ by role or artifact.
+The maintainer changing delivery or diagnostics uses this node to see where queue, fill, failure policy, and the queue_depth addon live across roles; without it, the same policy appears to differ by role or artifact.
 
 ---
 

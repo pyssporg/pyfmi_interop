@@ -11,7 +11,7 @@ status: current
 
 ## Purpose
 
-The integrator choosing who publishes or consumes uses this node to know how role and topic are selected and why peer count is not a rebuild; without it, a sender and receiver disagree on direction.
+The maintainer changing role or topic derivation uses this node to see how causality selects direction and why peer count is not a rebuild; without it, a sender and receiver disagree on direction.
 
 ---
 
