@@ -11,6 +11,6 @@ summary: Role, direction, topic identity, the transport registry, and endpoint o
 <!-- GENERATED FILE — do not edit. Regenerate with `pb registers`. -->
 - **CP-009** [Channel interface](channel-interface.md) — Causality derives the role, the wire model id derives the topic, and the transport carries one or many peers.
 - **CP-010** [Transport interface](transport-interface.md) — The runtime transport and endpoint parameters select byte movement, peer count, and ownership; missing or unknown values fail initialization.
-- **INFO-006** [Channel composition](channel-composition.md) — Role selects the same sender and receiver parts; an adapter is both, not a third channel implementation.
-- **INFO-008** [Transport registry and endpoint ownership](transport-registry.md) — The five transport names, which parameter binds or connects, and the single-frame ZMQ topic filter.
+- **INFO-006** [Channel composition](channel-composition.md) — An adapter is one Channel with both sockets, not a third implementation.
+- **INFO-008** [Transport registry](transport-registry.md) — The registered transport names and which of them a given build enables.
 <!-- pb:index:end -->

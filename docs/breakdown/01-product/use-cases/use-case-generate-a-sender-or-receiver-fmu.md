@@ -3,7 +3,7 @@ id: CP-005
 type: capability
 title: Use case: generate a sender, receiver, or adapter FMU
 summary: An integrator turns one interface specification into an FMU that publishes its inputs, consumes its outputs, or both.
-date: 2026-12-01
+date: 2026-12-02
 status: current
 ---
 
@@ -15,10 +15,10 @@ The integrator starting from an interface specification uses this scenario to kn
 
 ---
 
-An integrator asks: “Turn this interface into an FMU that sends its inputs or receives its outputs.”
+An integrator asks: “Turn this interface into an FMU that sends its inputs, receives its outputs, or does both.”
 
-The actor supplies an interface specification and chooses the role. The product returns a packaged FMU whose declared variables match the interface and whose direction follows causality (`INFO-001`, `CP-009`).
+The actor supplies an interface specification. Causality determines the role: inputs only derive `sender`, outputs only derive `receiver`, both derive `adapter`, and parameters only derive `none` (`CP-009`). A build-time role override may narrow that result, never widen it, so an interface with no inputs cannot become an adapter. The build returns a packaged FMU whose declared variables match the interface and whose direction follows the resolved role (`INFO-001`, `CP-009`).
 
-The actor can check success by loading the FMU in an FMI 2.0 host and seeing the same interface it specified. One interface can be built as a sender, a receiver, or both (`CP-009`).
+Success is observable: the FMU loads in an FMI 2.0 host and exposes the specified interface. An adapter is one FMU that publishes inputs and consumes outputs in the same runtime, not a second artifact (`CP-009`).
 
-The use case strains when the actor wants to change role at run time: a different role is a rebuild (`CP-009`). Peer count and endpoints are deployment, not a rebuild (`CP-010`). Equations stay outside the interface specification (`INFO-001`).
+The use case strains when the actor wants to change role at run time: a different role is a rebuild (`CP-009`). Peer count and endpoints are deployment, not rebuilds (`CP-010`). Equations stay outside the interface specification (`INFO-001`).

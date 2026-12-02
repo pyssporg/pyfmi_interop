@@ -2,7 +2,7 @@
 
 Current-state record of the `pyfmi_interop` build path.
 
-Start at [`INDEX.md`](INDEX.md); the children run intent, product, architecture, implementation, and verification.
+Start at [`INDEX.md`](INDEX.md); it lists the layers in reading order. Runnable examples live in `examples/`; generated builds go to `build/` or `/tmp`, and generated sources and FMUs are build output, never checked in.
 
 ## Common tasks
 
@@ -17,7 +17,3 @@ Start at [`INDEX.md`](INDEX.md); the children run intent, product, architecture,
 | Verify a contract or the test ladder | [`TEST-001`](04-verification/test-strategy.md), [`TEST-002`](04-verification/interop-matrix-for-generated-artifacts.md), [`TEST-009`](04-verification/intent-boundary-checks.md) |
 
 IDs: `CP-` interface capability (product or architecture), `INFO-` current-state note, `TEST-` verification.
-
-## Excludes
-
-Runnable examples live in `examples/`; generated builds in `build/` and `/tmp`; generated sources and FMUs are build output, never checked in; the FMI 2.0 headers come from `pyfmi_interfaces.fmi2_headers()` and are kept in step with the installed dependency.

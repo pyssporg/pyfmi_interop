@@ -1,5 +1,9 @@
 [layout]
 repo_root = "../.."
 
+# No decisions/ folder or archive is kept here, so disable the decision-history
+# registers; README.md is navigation and must never become a generated register.
 [registers]
-index = "README.md"
+index = ""
+log = ""
+traceability = ""

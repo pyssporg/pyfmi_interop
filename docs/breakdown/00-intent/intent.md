@@ -2,8 +2,8 @@
 id: INFO-001
 type: info
 title: Intent
-summary: From an interface specification, pyfmi_interop generates an FMI 2.0 CoSimulation model that sends or receives the interface's values on a pub/sub channel over a selected transport, without owning model semantics.
-date: 2026-12-01
+summary: From an interface specification, pyfmi_interop generates an FMI 2.0 CoSimulation model that sends, receives, or does both as an adapter on a pub/sub channel over a selected transport, without owning model semantics.
+date: 2026-12-02
 status: current
 ---
 
@@ -15,11 +15,12 @@ The contributor and integrator use this node to decide what the project commits 
 
 ---
 
-The goal: from an interface specification, generate an FMI 2.0 CoSimulation model that acts as a sender, receiver, or both on a pub/sub channel over a selected transport.
+Goal: from an interface specification, generate an FMI 2.0 CoSimulation model that sends, receives, or both on a pub/sub channel over a selected transport.
 
 - The interface defines signals, not model semantics; equations stay in the model artifact, never in the interface or wire.
-- Role is a build choice; peer count and topology are deployment properties, and parameters stay off the wire.
-- Serialization and transport are runtime choices from build metadata and FMU parameters; the environment is never a fallback.
-- The generated FMU is the only runtime interface; Python is the build and conformance path, not an endpoint.
-- FMI header and model-description XML tooling come from `pyfmi_interfaces`; SysML source-dialect ingestion is composed outside this repository, and the input here is IR JSON or `ModelSpec`, with no ingestion extra, flag, or parser dependency.
-- Non-goals: RPR, DIS, HLA/RTI, DCP, ED-247, ROS 2 vocabularies and translation; radio/medium models; time management; mission coordination; the federation-endpoint role; a protocol-adapter catalogue, each a separate repository.
+- Role derives from interface causality at generation; a build narrows it, never widens it. Peer count and topology are deployment properties; parameters stay off the wire.
+- Serialization is a build-time choice baked into the codec; transport is the runtime choice from FMU parameters. A missing or empty transport is an error, never an environment fallback.
+- The generated FMU is the only runtime interface; the build/conformance tooling is not an endpoint.
+- FMI header and model-description XML tooling come from `pyfmi_interfaces`; SysML ingestion is composed outside this repository, and the input is IR JSON or `ModelSpec`, with no ingestion extra, flag, or parser dependency.
+
+RPR, DIS, HLA/RTI, DCP, ED-247, ROS 2 vocabularies and translation, radio/medium models, time management, mission coordination, the federation-endpoint role, and protocol-adapter catalogues are non-goals, each a separate repository.

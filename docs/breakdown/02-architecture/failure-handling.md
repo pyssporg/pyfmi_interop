@@ -3,7 +3,7 @@ id: CP-014
 type: capability
 title: Failure handling
 summary: Build failures and runtime transport, wire, step, and policy errors a generated FMU exposes, classified fatal or recoverable.
-date: 2026-12-01
+date: 2026-12-02
 status: current
 ---
 
@@ -15,19 +15,10 @@ The maintainer placing a new error uses this node to see which plane owns the tr
 
 ---
 
-Failures divide into build failures and runtime errors. The owner defines the trigger; this node defines the class.
+Failures divide into build failures and runtime errors. A build failure yields no artifact: interface validation (`CP-008`, `CP-009`, `CP-013`) rejects the input, and the fix is to correct it and rebuild.
 
-A build failure yields no artifact: interface validation (`CP-008`, `CP-009`, `CP-013`); fix input and rebuild.
+Runtime errors surface only after the FMU exists, and frames are never acknowledged, so an unreadable frame is a wire rejection rather than a retry.
 
-Runtime errors surface after the artifact exists. Frames are not acknowledged; an unreadable frame is a wire rejection.
+The architecture mapping is what this node owns. A fatal runtime error returns `fmi2Error` from initialization or `fmi2DoStep`; the instance cannot continue and must be re-instantiated or the run aborted. A recoverable error lets the step complete, and the per-class behavior under each strategy is `CP-015`. Each plane owns its trigger (`CP-008`, `CP-009`, `CP-010`, `CP-011`, `CP-012`).
 
-| Runtime error | Owner | Class |
-|---|---|---|
-| Endpoint setup (bind conflict, bad address) | `CP-010` | fatal |
-| Peer unavailable (connection refused, no listener) | `CP-010` | recoverable |
-| Send failure | `CP-010` | fatal |
-| Receive failure | `CP-010` | recoverable |
-| Frame rejection (malformed, CRC, model-id mismatch, wrong format) | `CP-008`, `CP-009` | recoverable |
-| Fill `error` or queue `fifo-error` | `CP-011`, `CP-012` | fatal |
-
-A failure is never a default. Recoverable classes follow `failure_strategy` (`CP-015`); fatal classes always fail and need a rebuild or re-instantiation.
+A failure is never a default. Silent recovery, a retried partial step, or a fatal class that returns success are all violations.

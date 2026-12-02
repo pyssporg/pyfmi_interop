@@ -3,7 +3,7 @@ id: CP-009
 type: capability
 title: Channel interface
 summary: Causality derives the role, the wire model id derives the topic, and the transport carries one or many peers.
-date: 2026-12-01
+date: 2026-12-02
 status: current
 ---
 
@@ -11,11 +11,13 @@ status: current
 
 ## Purpose
 
-The maintainer changing role or topic derivation uses this node to see how causality selects direction and why peer count is not a rebuild; without it, a sender and receiver disagree on direction.
+The maintainer changing role or topic derivation uses this node to see how causality selects direction and what fixes the topic; without it, a sender and receiver disagree on direction or namespace.
 
 ---
 
-Channel is direction, role, and topic identity. Role is chosen at build time; peer count and endpoints are deployment. Direction follows causality, and the derived role is:
+Channel owns direction, role, and topic identity; peer count and endpoints are deployment (`CP-010`), and delivery is separate (`CP-011`).
+
+Role follows the interface's FMI causality, not authoring intent:
 
 | Role | Causality | Included part | Wire behavior |
 |---|---|---|---|
@@ -24,6 +26,6 @@ Channel is direction, role, and topic identity. Role is chosen at build time; pe
 | `adapter` | inputs and outputs | sender and receiver | publishes inputs, consumes outputs |
 | `none` | parameters only | none | no wire traffic |
 
-`adapter` composes those two parts; it is not a third channel implementation.
-`BuildConfig.role` may narrow the derived role, never widen it.
-Transport owns topology, ownership, and endpoints (`CP-010`); delivery is separate (`CP-011`). Topic identity comes from the wire model id, not authoring. The id hashes the model name and each wire signal's name, direction, value reference, and data type, parameters excluded, so any wire-interface change, including direction or rename, moves the topic. Topic is not a `BuildConfig` field.
+A build override may narrow the derived role, never widen it: a receiver cannot become an adapter for an interface with no inputs.
+
+Topic identity is the leading 8-byte model id of the wire frame, so a subscriber filters without parsing the payload (`INFO-007`). Any wire-interface change, including direction or rename, moves the id and therefore the topic; the digest formula and its parameter detail stay with `INFO-007`. Topic is not a build setting.

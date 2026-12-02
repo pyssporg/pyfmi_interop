@@ -3,7 +3,7 @@ id: CP-012
 type: capability
 title: Fill strategy
 summary: Build-time gap behavior for a sender with no new set calls or a receiver with no frame: last-valid, null, start, or error.
-date: 2026-12-01
+date: 2026-12-02
 status: current
 ---
 
@@ -24,4 +24,4 @@ Fill is a build-time choice (`BuildConfig.fill`) applied when a sender has no se
 | `start` | declared start | declared start | declared start | declared start |
 | `error` | fail `fmi2DoStep` | fail `fmi2DoStep` | fail `fmi2DoStep` | fail `fmi2DoStep` |
 
-`last-valid` holds the last value from a set call or an applied frame; `start` uses the FMI start value; `error` fails the step instead of filling (`CP-014`). Fill applies per signal and never becomes a wire field.
+`last-valid` holds the last value from a set call or an applied frame; `start` uses the FMI start value; `error` fails the step instead of filling (`CP-014`). Fill applies per signal and never becomes a wire field (`CP-008`).

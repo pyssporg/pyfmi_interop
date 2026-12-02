@@ -15,23 +15,15 @@ The maintainer adding or mapping a signal uses this node to see the legal data t
 
 ---
 
-`Signal.data_type` fixes the FMI type, wire encoding, valid capacity, and null-fill value in `src/pyfmi_interop/core/ir.py`.
+A signal's declared data type fixes the FMI type, wire encoding, and capacity; the build validates the enum, the capacity, and the initial-value type.
 
-| `data_type` | FMI type | Packed | Protobuf | Capacity |
-|---|---|---|---|---|
-| `real` | Real | `float64` little-endian | double | 0 |
-| `integer` | Integer | `int32` little-endian | int32 | 0 |
-| `boolean` | Boolean | `uint8` 0/1 | bool | 0 |
-| `string` | String | `uint32` length + UTF-8 | string | positive bytes |
+| `data_type` | FMI type | Packed | Protobuf | Capacity | Null default |
+|---|---|---|---|---|---|
+| `real` | Real | `float64` little-endian | double | 0 | NaN |
+| `integer` | Integer | `int32` little-endian | `sint64` (decoded to `int32`) | 0 | 0 |
+| `boolean` | Boolean | `uint8` 0/1 | bool | 0 | false |
+| `string` | String | `uint32` length + UTF-8 | `bytes` (bounded by capacity) | positive bytes | empty string |
 
-`DataType.number` is frozen for the wire enum: real `1`, integer `2`, boolean `3`, string `4`; `0` means unspecified. `Direction.number` is input `1`, output `2`, parameter `3`.
+`DataType.number` freezes the wire enum: real `1`, integer `2`, boolean `3`, string `4`; `0` unspecified. `Direction.number` is input `1`, output `2`, parameter `3`.
 
-Rules:
-
-- `real` accepts a finite authored start; `null` fill writes NaN.
-- `integer` is signed 32-bit; an out-of-range start or value is rejected.
-- `boolean` is 0 or 1 on the wire; `null` fill writes false.
-- `string` capacity counts UTF-8 bytes, must be positive, and values must contain no NUL; `null` fill writes an empty string.
-- `start` uses the authored initial value, `last-valid` holds, and `error` fails the step.
-
-Config fields are strings and integers; `queue_depth` is an integer addon. A value that cannot round-trip is an error, never truncated.
+Null defaults are the table's per-type empty values (`CP-012` picks start, last-valid, or error). Integer is signed 32-bit; the build type-checks an authored start, not its range. String capacity is a positive UTF-8 byte count; values contain no NUL. Build and packed codecs reject over-capacity strings; packed rejects non-`int32` integers. The generated runtime truncates one byte below capacity and narrows a protobuf integer to the FMI range; peers must respect them.

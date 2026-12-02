@@ -3,7 +3,7 @@ id: CP-007
 type: capability
 title: Use case: compose generated FMUs in an SSP/SSV
 summary: A system integrator composes generated sender and receiver FMUs without baking endpoints into the SSP, and supplies runtime values from the SSV.
-date: 2026-12-01
+date: 2026-12-02
 status: current
 ---
 
@@ -15,10 +15,12 @@ The system integrator assembling a portable composition uses this scenario to kn
 
 ---
 
-A system integrator asks: “Compose this sender and receiver in an SSP and set their endpoints at deployment, without rebuilding the SSP.”
+A system integrator asks: “Compose this sender and receiver in an SSP and set their endpoints at deployment, without rebuilding the composition.”
 
-The actor gets portable composition: the generated FMUs are standard FMI 2.0 CoSimulation components, endpoints stay out of the SSP, and the SSV supplies the runtime transport values (`CP-010`).
+The product returns standard FMI 2.0 CoSimulation FMUs. Each exposes `transport`, `local_address`, `peer_address`, and `failure_strategy` as FMU parameters (`CP-010`, `CP-015`), so a composing tool can set them from an SSV while the SSP carries the interface alone. Endpoints stay out of the SSP, and the FMU's interface remains the declared variables (`CP-004`).
 
-Success is observable: the same SSP runs against a different SSV without rebuilding either FMU. The composition keeps the interface, not the deployment addresses.
+Success is observable: the packaged FMU declares a valid FMI 2.0 CS interface plus those deployment parameters, and no endpoint is baked into its model description or wire (`CP-010`).
 
-The use case strains at role: a two-way composition uses one adapter build or two one-way builds (`CP-009`). Peer count and endpoints are deployment, so a composition that needs many senders or receivers uses a transport that carries them (`CP-010`).
+Composition evidence is partial (`TEST-002`).
+
+The use case strains at role: a two-way composition uses one adapter FMU, which carries both directions in one runtime, or two one-way FMUs (`CP-009`).

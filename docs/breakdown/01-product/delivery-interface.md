@@ -2,8 +2,8 @@
 id: CP-011
 type: capability
 title: Delivery interface
-summary: Build-time fill and queue strategies decide what a sender sends and what a receiver exposes when no new message arrives.
-date: 2026-12-01
+summary: Build-time queue strategy decides what a sender offers each step and what a receiver exposes when no new message arrives; gap fill belongs to `CP-012`.
+date: 2026-12-02
 status: current
 ---
 
@@ -15,7 +15,7 @@ The integrator choosing how frames are produced uses this node to know the sende
 
 ---
 
-Delivery is build-time behavior: what a sender offers each step, how a receiver treats incoming frames, and what happens on a gap.
+Delivery is build-time: what a sender offers each step and how a receiver treats incoming frames.
 
 `BuildConfig.queue` selects the receiver path:
 
@@ -26,6 +26,6 @@ Delivery is build-time behavior: what a sender offers each step, how a receiver 
 | `fifo-drop-newest` | bounded FIFO | applies one oldest frame | drop incoming |
 | `fifo-error` | bounded FIFO | applies one oldest frame | fail `fmi2DoStep` |
 
-`BuildConfig.queue_capacity` bounds the FIFO. A sender has no queue and always sends once per `fmi2DoStep`; with no new set-value calls, fill applies. A receiver with no frame also applies fill (`CP-012`). `fmi2Get*` is valid after every `fmi2DoStep`.
+`BuildConfig.queue_capacity` bounds the FIFO. A sender has no queue and attempts one send per `fmi2DoStep`; its failure behavior is `CP-015`. With no new set-value calls, fill applies. A receiver with no frame also applies fill (`CP-012`). `fmi2Get*` is valid after every `fmi2DoStep`.
 
-A queue receiver exposes its pending-frame depth as an addon output (`CP-013`); step-failure recovery is `CP-014`.
+A queue receiver or adapter exposes its pending-frame depth as an addon output (`CP-013`); step-failure recovery is `CP-014`.
