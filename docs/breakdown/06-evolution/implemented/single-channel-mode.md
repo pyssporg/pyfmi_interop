@@ -2,7 +2,7 @@
 id: IMP-012
 type: imp
 title: Add single channel mode
-summary: single joins fan-out and fan-in as a build-time mode that a generated artifact carries into the codec and transport URI.
+summary: single was added as a build-time mode; the product now removes mode in favour of role and transport topology.
 date: 2026-12-01
 status: implemented
 ---
@@ -11,7 +11,7 @@ status: implemented
 
 ## Purpose
 
-The maintainer confirming the promised one-to-one mode exists uses this closed record to see the mode reach the artifact; without it, `CP-009` names a mode no build can select.
+The maintainer tracing the removed topology axis uses this closed record to see what `single` did before the mode removal; without it, the historical mode and the role-only contract are confused.
 
 ---
 
@@ -21,4 +21,4 @@ Landed: `MODES` is `("single", "fan-out", "fan-in")` and `validate_mode` accepts
 
 - Evidence: `tests/core/test_product_contract.py:329` asserts the mode reaches `model.json`, the generated source, and the packaged URI examples.
 - Evidence: `tests/e2e/test_channel_matrix.py:32` runs `single` in the sender/receiver matrix; `src/runtime/tests/test_transport.cpp:203` and `:529` cover URI parsing and the `zmq` arrangement; `src/runtime/tests/test_fmi2_api.cpp:854` covers a `single` step on loopback.
-- Done when: met — a `single` build generates, packages, and interoperates; endpoint ownership is independent of mode (`IMP-017`).
+- Done when: met at the time — a `single` build generated, packaged, and interoperated; endpoint ownership was independent of mode (`IMP-017`). Superseded by `IMP-022`: `single` is no longer a product mode, and the current code still carries it until mode removal lands.

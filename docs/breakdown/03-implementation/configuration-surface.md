@@ -31,7 +31,6 @@ Build inputs bake; runtime FMI variables are read at init.
 | `serialization` | `protobuf` | `packed`; `opaque` descriptor-only |
 | `role` | derived | `sender`/`receiver`/`adapter`/`none` |
 | `prefix` | `None` | adapter naming |
-| `mode` | `fan-out` | `single`; `fan-in` (ZMQ) |
 | `queue` | `latest` | `fifo-drop-oldest`/`-newest`/`fifo-error` |
 | `queue_capacity` | `16` | `>=1` for FIFO |
 | `fill` | `last-valid` | `null`/`start`/`error` |
@@ -46,10 +45,10 @@ Build inputs bake; runtime FMI variables are read at init.
 | `peer_address` | declared/next | String | fixed | connect endpoint |
 | `failure_strategy` | declared/next | String | fixed | `best-effort` default; `strict` |
 
-Reused if declared; otherwise appended after interface signals.
+Reused if declared; else appended after interface signals.
 
 `queue_depth` is a declared-or-appended addon output (`CP-013`).
 
 **Interface membership**
 
-All five are synthesized only when missing; the adapter omits them (`IMP-016`). Adapter build lacks queue/fill (`IMP-020`).
+All five append only when missing; the adapter omits them (`IMP-016`) and lacks queue/fill (`IMP-020`).

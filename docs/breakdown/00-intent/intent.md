@@ -18,7 +18,7 @@ The contributor and integrator use this node to decide what the project commits 
 The goal: from an interface specification, generate an FMI 2.0 CoSimulation model that acts as a sender, receiver, or both on a pub/sub channel over a selected transport.
 
 - The interface defines signals, not model semantics; equations stay in the model artifact, never in the interface or wire.
-- Role and channel mode are build choices; parameters stay off the wire.
+- Role is a build choice; peer count and topology are deployment properties, and parameters stay off the wire.
 - Serialization and transport are runtime choices from build metadata and FMU parameters; the environment is never a fallback.
 - The generated FMU is the only runtime interface; Python is the build and conformance path, not an endpoint.
 - Source-dialect ingestion is composed outside this repository; the input here is IR JSON or `ModelSpec`, with no ingestion extra, flag, or parser dependency.

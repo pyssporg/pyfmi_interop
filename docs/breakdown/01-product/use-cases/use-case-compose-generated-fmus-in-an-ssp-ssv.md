@@ -21,4 +21,4 @@ The actor gets portable composition: the generated FMUs are standard FMI 2.0 CoS
 
 Success is observable: the same SSP runs against a different SSV without rebuilding either FMU. The composition keeps the interface, not the deployment addresses.
 
-The use case strains at role and mode: a two-way composition uses one adapter build or two one-way builds (`CP-009`). A composition that needs fan-in inherits the channel transport constraint (`CP-009`).
+The use case strains at role: a two-way composition uses one adapter build or two one-way builds (`CP-009`). Peer count and endpoints are deployment, so a composition that needs many senders or receivers uses a transport that carries them (`CP-010`).
