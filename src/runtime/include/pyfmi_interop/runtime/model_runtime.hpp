@@ -166,6 +166,16 @@ public:
         return false;
     }
 
+    // Optional addon output lookup.  A generated model reports the FMI value
+    // reference it assigned to a synthetic diagnostic output; the default means
+    // "this model has no addon outputs".
+    virtual bool addon_value_reference(const char* name,
+                                       std::uint32_t* value_reference) const {
+        (void)name;
+        (void)value_reference;
+        return false;
+    }
+
     // Transport exchange hooks.  The generated model owns sample population;
     // defaults are no-ops.  Both hooks run inside the step deadline and must
     // not allocate.

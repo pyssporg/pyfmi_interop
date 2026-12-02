@@ -167,9 +167,6 @@ def _spec() -> ModelSpec:
         signals=(
             Signal("command", 1, DataType.REAL, Direction.INPUT),
             Signal("status", 2, DataType.REAL, Direction.OUTPUT, initial=0.0),
-            Signal("transport", 3, DataType.STRING, Direction.PARAMETER, capacity=64),
-            Signal("local_address", 4, DataType.STRING, Direction.PARAMETER, capacity=64),
-            Signal("peer_address", 5, DataType.STRING, Direction.PARAMETER, capacity=64),
         ),
     )
 

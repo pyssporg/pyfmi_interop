@@ -21,4 +21,5 @@ summary: Finished improvements, kept as the record of what was done.
 - **IMP-017** [ZMQ owner is orthogonal to channel mode](zmq-owner-is-orthogonal-to-mode.md) — The runtime infers the bind side from the supplied endpoints and carries an explicit owner, so either publisher or subscriber can own in every mode.
 - **IMP-018** [Static intent boundary checks](static-intent-boundary-checks.md) — The static marker now carries a source-and-generated-tree check for equations, ingestion, runtime environment, and endpoint drift.
 - **IMP-019** [Cross-process determinism](cross-process-determinism.md) — Two independent interpreters generate and package equal input and produce byte-identical FMUs.
+- **IMP-021** [Append missing runtime parameters and addon outputs](append-missing-runtime-variables.md) — Runtime parameters and addon outputs are reused when the interface declares them and appended with the next free FMI value reference otherwise.
 <!-- pb:index:end -->

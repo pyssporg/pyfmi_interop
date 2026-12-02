@@ -142,6 +142,16 @@ public:
         return signals_;
     }
 
+    bool addon_value_reference(
+        const char* name, std::uint32_t* value_reference) const override {
+        if (name == nullptr || value_reference == nullptr ||
+            std::strcmp(name, "queue_depth") != 0) {
+            return false;
+        }
+        *value_reference = 14u;
+        return true;
+    }
+
     void reset() override {
         speed_ = 1.5;
         count_ = 7;
@@ -1009,7 +1019,7 @@ int main() {
             return fail("latest must apply the newest drained frame");
         }
         fmi2Integer addon = 0;
-        const fmi2ValueReference addon_vr[] = {0x40000000u};
+        const fmi2ValueReference addon_vr[] = {14u};
         if (fmi2GetInteger(receiver, addon_vr, 1, &addon) == fmi2OK) {
             return fail("queue_depth must not exist for latest");
         }
@@ -1031,7 +1041,7 @@ int main() {
             return fail("fifo-drop-oldest must drop the oldest and apply one");
         }
         fmi2Integer depth = -1;
-        const fmi2ValueReference addon_vr[] = {0x40000000u};
+        const fmi2ValueReference addon_vr[] = {14u};
         if (fmi2GetInteger(receiver, addon_vr, 1, &depth) != fmi2OK || depth != 1) {
             return fail("queue_depth addon after fifo-drop-oldest");
         }
@@ -1052,7 +1062,7 @@ int main() {
             return fail("fifo-drop-newest must drop the incoming frame");
         }
         fmi2Integer depth = -1;
-        const fmi2ValueReference addon_vr[] = {0x40000000u};
+        const fmi2ValueReference addon_vr[] = {14u};
         if (fmi2GetInteger(receiver, addon_vr, 1, &depth) != fmi2OK || depth != 1) {
             return fail("queue_depth addon after fifo-drop-newest");
         }

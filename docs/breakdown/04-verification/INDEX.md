@@ -15,7 +15,7 @@ summary: The test ladder and the default gate that prove generated sources, the 
 - **TEST-003** [Data interface conformance](data-interface-conformance.md) — Verifies CP-008 payload backends, wire field numbering, and parameter exclusion on the generated artifact.
 - **TEST-004** [Transport parameter matrix](transport-parameter-matrix.md) — Verifies CP-010 transport names, endpoint ownership, initialization failure, and parameter locking.
 - **TEST-005** [Delivery and fill matrix](delivery-and-fill-matrix.md) — Verifies CP-011 queue strategies and CP-012 fill behavior across data types.
-- **TEST-006** [Addon output contract](addon-output-contract.md) — Verifies CP-013 addon outputs stay off the wire and use stable high value references.
+- **TEST-006** [Addon output contract](addon-output-contract.md) — Verifies CP-013 addon outputs stay off the wire, reuse declared outputs, and otherwise take the next free value reference.
 - **TEST-007** [Failure handling and strategy matrix](failure-handling-and-strategy-matrix.md) — Verifies CP-014 failure classes and CP-015 best-effort and strict recovery.
 - **TEST-008** [Artifact determinism and inspection](artifact-determinism-and-inspection.md) — Verifies CP-004 equal-input byte identity, stable GUID, and packaged-FMU inspection.
 - **TEST-009** [Intent boundary checks](intent-boundary-checks.md) — Verifies the intent boundaries: no equations, no Python endpoint, no external ingestion, and no runtime environment fallback.

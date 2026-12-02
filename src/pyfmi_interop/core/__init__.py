@@ -21,7 +21,7 @@ from .adapter import (
     wire_model_from_adapter_json,
     write_adapter_tree,
 )
-from .addons import ADDON_BASE, ADDON_OUTPUTS, NEXT_ADDON_VALUE_REFERENCE, addons_for
+from .addons import ADDON_OUTPUTS, QUEUE_DEPTH, AddonOutput, addons_for
 from .attributes import (
     DEFAULT_STEP_SIZE_S,
     DEFAULT_STRING_CAPACITY,
@@ -59,13 +59,15 @@ from .pipeline import Compilation, compile_model
 from .runtime_parameters import (
     FAILURE_STRATEGY_DEFAULT,
     FAILURE_STRATEGY_NAME,
+    RUNTIME_PARAMETERS,
+    RuntimeParameter,
     add_runtime_parameters,
 )
 from .spec import BuildConfig, ModelSpec
 
 __all__ = [
-    "ADDON_BASE",
     "ADDON_OUTPUTS",
+    "AddonOutput",
     "AdapterModel",
     "AdapterSignal",
     "BuildConfig",
@@ -74,8 +76,10 @@ __all__ = [
     "DEFAULT_QUEUE_CAPACITY",
     "FAILURE_STRATEGY_DEFAULT",
     "FAILURE_STRATEGY_NAME",
+    "RUNTIME_PARAMETERS",
+    "RuntimeParameter",
     "FILL_STRATEGIES",
-    "NEXT_ADDON_VALUE_REFERENCE",
+    "QUEUE_DEPTH",
     "QUEUE_STRATEGIES",
     "add_runtime_parameters",
     "addons_for",

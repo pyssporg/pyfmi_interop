@@ -177,10 +177,10 @@ treats incoming frames, and what happens on a gap.
 `fmi2DoStep`; with no new set-value calls, fill applies. A receiver with no
 frame also applies fill: `last-valid` holds, `null` writes NaN/0/false/empty,
 `start` uses the declared start value, and `error` fails the step. A queue
-receiver or adapter in the interop facade exposes `queue_depth` at value
-reference `0x40000000`; the addon is never a wire field or a parameter. The
-pyfmi_interfaces adapter path still lacks the addon (`IMP-016`) and the
-queue/fill build path (`IMP-020`).
+receiver or adapter in the interop facade exposes `queue_depth`, appended after
+the runtime parameters or reused when declared; the addon is never a wire field
+or a parameter. The pyfmi_interfaces adapter path still lacks the addon
+(`IMP-016`) and the queue/fill build path (`IMP-020`).
 
 `failure_strategy` is the one runtime policy parameter (`best-effort` default,
 `strict`). It applies to every runtime error class; fatal classes fail under
@@ -219,7 +219,8 @@ ModelDefinition IR ─► serializer ─► framing ─► transport
 The deployment parameter port is initialization-only configuration: its members
 are FMI `causality="parameter"`, `variability="fixed"`, and never wire fields.
 The recognized keys are `transport`, `local_address`, `peer_address`, and
-`failure_strategy`. Runtime behaviour belongs in `in` ports (FMI
+`failure_strategy`; each is reused when declared and appended otherwise. Runtime
+behaviour belongs in `in` ports (FMI
 `causality="input"`), not parameters. Addon outputs such as `queue_depth` are
 not transport parameters.
 

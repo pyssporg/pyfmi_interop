@@ -34,9 +34,6 @@ using pyfmi_interop::Value;
 using pyfmi_interop::WireModelCodec;
 namespace wire = pyfmi_interop::wire;
 
-// Reserved addon output: frames pending on a queue receiver after the step.
-constexpr fmi2ValueReference kQueueDepthValueReference = 0x40000000u;
-
 // One fmi2Component.  The facade is synchronous: fmi2DoStep calls
 // model->step() on the caller's thread and no background thread is created.
 struct InstanceState {
@@ -736,8 +733,12 @@ fmi2Status fmi2GetInteger(fmi2Component c, const fmi2ValueReference vr[], size_t
         return report_error(instance, "fmi2GetInteger: null argument");
     }
 
+    std::uint32_t queue_depth_reference = 0;
+    const bool has_queue_depth =
+        instance->model->addon_value_reference("queue_depth",
+                                               &queue_depth_reference);
     for (size_t index = 0; index < nvr; ++index) {
-        if (vr[index] == kQueueDepthValueReference &&
+        if (has_queue_depth && vr[index] == queue_depth_reference &&
             (instance->role == TransportRole::Receiver ||
              instance->role == TransportRole::Adapter) &&
             instance->queue_strategy != QueueStrategy::Latest) {

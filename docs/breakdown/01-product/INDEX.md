@@ -15,7 +15,7 @@ summary: The public build/runtime interface, the data/channel/transport/delivery
 - **CP-010** [Transport interface](transport-interface.md) — The runtime transport parameter and endpoint parameters select byte movement; missing or unknown values fail initialization.
 - **CP-011** [Delivery interface](delivery-interface.md) — Build-time fill and queue strategies decide what a sender sends and what a receiver exposes when no new message arrives.
 - **CP-012** [Fill strategy](fill-strategy.md) — Build-time gap behavior for a sender with no new set calls or a receiver with no frame: last-valid, null, start, or error.
-- **CP-013** [Addon outputs](addon-outputs.md) — Generated FMUs carry off-wire addon outputs with stable high value references from a fixed base.
+- **CP-013** [Addon outputs](addon-outputs.md) — Generated FMUs carry off-wire addon outputs; each reuses a declared output or takes the next free value reference.
 - **CP-014** [Failure handling](failure-handling.md) — Build failures and runtime transport, wire, step, and policy errors a generated FMU exposes, classified fatal or recoverable.
 - **CP-015** [Failure strategy](failure-strategy.md) — One runtime failure_strategy parameter selects best-effort or strict behavior per runtime error class.
 - [Product use cases](use-cases/INDEX.md) — The integrator scenarios a generated model serves.

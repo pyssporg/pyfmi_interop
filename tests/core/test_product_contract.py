@@ -17,11 +17,12 @@ import pytest
 from pyfmi_interop import ir, wire
 from pyfmi_interop.codegen import generate_model
 from pyfmi_interop.core import BuildConfig
-from pyfmi_interop.core.addons import ADDON_BASE, NEXT_ADDON_VALUE_REFERENCE
+from pyfmi_interop.core.addons import addons_for
 from pyfmi_interop.core.delivery import (
     DEFAULT_QUEUE,
     DEFAULT_QUEUE_CAPACITY,
 )
+from pyfmi_interop.core.runtime_parameters import add_runtime_parameters
 from pyfmi_interop.ir import DataType, Direction, ModelDefinition, Signal, deterministic_guid
 from pyfmi_interop.packaging import package_fmu, render_model_description
 from pyfmi_interop.schema import render_proto, render_wire_json
@@ -140,7 +141,14 @@ def test_fmi_description_and_wire_descriptor_use_different_namespaces():
         variable.attrib["name"]: variable.attrib["valueReference"]
         for variable in description.findall("./ModelVariables/ScalarVariable")
     }
-    assert references == {"speed": "0", "gain": "1", "failure_strategy": "2"}
+    assert references == {
+        "speed": "0",
+        "gain": "1",
+        "transport": "2",
+        "local_address": "3",
+        "peer_address": "4",
+        "failure_strategy": "5",
+    }
 
     payload = json.loads(render_wire_json(model))
     assert payload["signals"] == [
@@ -157,6 +165,49 @@ def test_fmi_description_and_wire_descriptor_use_different_namespaces():
         }
     ]
     assert "Value speed = 5;" in render_proto(model)
+
+
+def test_runtime_parameters_are_appended_only_when_missing():
+    model = _model(
+        Signal("port.transport", 1, DataType.STRING, Direction.PARAMETER, capacity=16),
+        Signal("local_address", 2, DataType.STRING, Direction.PARAMETER, capacity=64),
+    )
+    description = ET.fromstring(render_model_description(model))
+    names = [
+        variable.attrib["name"]
+        for variable in description.findall("./ModelVariables/ScalarVariable")
+    ]
+
+    assert names.count("port.transport") == 1
+    assert "transport" not in names
+    assert names.count("local_address") == 1
+    assert names.count("peer_address") == 1
+    assert names.count("failure_strategy") == 1
+
+
+def test_declared_queue_depth_output_is_not_duplicated():
+    model = _model(
+        Signal("y", 1, DataType.REAL, Direction.OUTPUT),
+        Signal(
+            "queue_depth",
+            2,
+            DataType.INTEGER,
+            Direction.OUTPUT,
+            fmi_value_reference=9,
+        ),
+        queue="fifo-drop-oldest",
+        role="receiver",
+    )
+    description = ET.fromstring(render_model_description(model))
+    depths = [
+        variable
+        for variable in description.findall("./ModelVariables/ScalarVariable")
+        if variable.attrib["name"] == "queue_depth"
+    ]
+
+    assert len(depths) == 1
+    assert depths[0].attrib["valueReference"] == "9"
+    assert depths[0].attrib["causality"] == "output"
 
 
 # -- v3 model id ------------------------------------------------------------
@@ -238,9 +289,33 @@ def test_generated_packed_codec_follows_fmi_value_reference_order(tmp_path):
 # -- addons and failure strategy -------------------------------------------
 
 
-def test_addon_base_is_fixed_and_append_only():
-    assert ADDON_BASE == 0x40000000
-    assert NEXT_ADDON_VALUE_REFERENCE == 0x40000001
+def test_addon_value_reference_is_appended_or_reuses_declared_output():
+    model = add_runtime_parameters(
+        _model(
+            Signal("y", 1, DataType.REAL, Direction.OUTPUT),
+            queue="fifo-drop-oldest",
+            role="receiver",
+        )
+    )
+    addon = addons_for(model)[0]
+    assert addon.value_reference == 5
+    assert not addon.declared
+
+    declared = _model(
+        Signal("y", 1, DataType.REAL, Direction.OUTPUT),
+        Signal(
+            "queue_depth",
+            2,
+            DataType.INTEGER,
+            Direction.OUTPUT,
+            fmi_value_reference=7,
+        ),
+        queue="fifo-drop-oldest",
+        role="receiver",
+    )
+    addon = addons_for(declared)[0]
+    assert addon.value_reference == 7
+    assert addon.declared
 
 
 def test_queue_receiver_exposes_queue_depth_addon_only(tmp_path):
@@ -261,9 +336,16 @@ def test_queue_receiver_exposes_queue_depth_addon_only(tmp_path):
         variable.attrib["name"]: variable
         for variable in root.findall("./ModelVariables/ScalarVariable")
     }
-    assert set(variables) == {"y", "failure_strategy", "queue_depth"}
+    assert set(variables) == {
+        "y",
+        "transport",
+        "local_address",
+        "peer_address",
+        "failure_strategy",
+        "queue_depth",
+    }
     depth = variables["queue_depth"]
-    assert depth.attrib["valueReference"] == str(ADDON_BASE)
+    assert depth.attrib["valueReference"] == "5"
     assert depth.attrib["causality"] == "output"
     assert depth.attrib["variability"] == "discrete"
     assert depth.find("Integer") is not None
@@ -271,7 +353,7 @@ def test_queue_receiver_exposes_queue_depth_addon_only(tmp_path):
         item.attrib["index"]
         for item in root.findall("./ModelStructure/Outputs/Unknown")
     ]
-    assert indices == ["1", "3"]  # y, then the addon
+    assert indices == ["1", "6"]  # y, then the addon after four parameters
 
     latest = replace(receiver, queue="latest")
     _, plain = _package(latest, tmp_path, "latest.fmu")

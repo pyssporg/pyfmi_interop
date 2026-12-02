@@ -344,6 +344,8 @@ def render_model_description(model: ModelDefinition) -> str:
             outputs.append(position)
 
     for addon in addons_for(model):
+        if addon.declared:
+            continue
         position += 1
         variable = SubElement(
             model_variables,

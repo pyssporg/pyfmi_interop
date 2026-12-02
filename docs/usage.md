@@ -107,9 +107,9 @@ the oldest queued frame, `fifo-drop-newest` discards the incoming frame, and
 sender has no set-value call or a receiver has no frame: `last-valid` holds,
 `null` writes NaN/0/false/empty, `start` uses the declared start value, and
 `error` fails the step. A queue receiver or adapter in the interop facade also
-exposes the addon output `queue_depth` at value reference `0x40000000`; it is
-not a wire field or a parameter. Adapter interface parity is `IMP-016`; adapter
-queue/fill is `IMP-020`.
+exposes the addon output `queue_depth`; it is appended after the runtime
+parameters, or reuses a declared output, and is not a wire field or a parameter.
+Adapter interface parity is `IMP-016`; adapter queue/fill is `IMP-020`.
 
 `generate_model(spec, out_dir, config)` emits the interop facade for the
 realtime model. The adapter model and its `pyfmi_interfaces` facade live in
@@ -332,11 +332,14 @@ version.
 - Every scalar variable has a unique name. FMI value references are zero-based
   in declaration order, parameters included; they are a separate namespace from
   the wire fields `1..n` over INPUT/OUTPUT signals.
+- The four runtime parameters are reused when the interface declares them and
+  appended after the interface signals otherwise.
 - An interop-facade queue receiver or adapter also carries `queue_depth`, an
-  INTEGER discrete output at value reference `0x40000000`; it is not a wire
-  field. Adapter interface parity is `IMP-016`; adapter queue/fill is `IMP-020`.
-- `failure_strategy` is one string parameter (`causality="parameter"`,
-  `variability="fixed"`) with default `best-effort` in the interop facade. The
+  INTEGER discrete output appended after the runtime parameters or reused when
+  declared; it is not a wire field. Adapter interface parity is `IMP-016`;
+  adapter queue/fill is `IMP-020`.
+- `failure_strategy` is a string parameter (`causality="parameter"`,
+  `variability="fixed"`) defaulting to `best-effort` when appended. The
   pyfmi_interfaces adapter path does not yet inject it (`IMP-016`).
 - The GUID is the stable uuid5 of the model name in the realtime namespace.
   Rebuilding the same model keeps its identity.

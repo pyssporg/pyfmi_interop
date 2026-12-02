@@ -285,13 +285,15 @@ URI with no peer uses `?role=...&mode=...&topic=...`.
 Transport configuration comes only from build-time metadata (role, mode,
 serialization, model-id topic, generated parameter lookup) and the FMU
 parameter interface (`transport`, `local_address`, `peer_address`,
-`failure_strategy`, causality=parameter, variability=fixed, initial=exact). The
-process environment is never read. A missing or empty `transport` value for a
-non-`none` role is an error at `fmi2ExitInitializationMode`, never a loopback
-default. `none` is not a backend; a model whose role is `none` never opens a
+`failure_strategy`, causality=parameter, variability=fixed, start values as
+defaults). The process environment is never read. A missing or empty `transport`
+value for a non-`none` role is an error at `fmi2ExitInitializationMode`, never a
+loopback default. `none` is not a backend; a model whose role is `none` never opens a
 transport. Endpoints stay out of SSD/SSP so the SSP remains portable, and the
-SSV parameter set supplies runtime values. Addon outputs such as `queue_depth`
-are not transport parameters.
+SSV parameter set supplies runtime values. The four parameters are appended
+after the interface signals when absent. Addon outputs such as `queue_depth` are
+not transport parameters; they are appended after the parameters or reuse a
+declared output.
 
 ### Registry
 

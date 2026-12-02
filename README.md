@@ -70,11 +70,13 @@ frame per step and drops oldest, drops newest, or fails when full. A sender send
 once per step. With no new frame or set-value call, `fill` decides the value:
 hold (`last-valid`), NaN/0/false/empty (`null`), the declared start (`start`), or
 a failed step (`error`). A queue receiver or adapter in the interop facade also
-exposes `queue_depth` at value reference `0x40000000`; it is an off-wire addon
-output. Adapter interface parity is `IMP-016`; adapter queue/fill is `IMP-020`.
+exposes `queue_depth`; it is an off-wire addon appended after the runtime
+parameters, or reuses a declared output. Adapter interface parity is `IMP-016`;
+adapter queue/fill is `IMP-020`.
 
 FMI value references and wire fields are separate namespaces. FMI references are
-zero-based in declaration order with parameters included. Wire fields are `1..n`
+zero-based in declaration order with parameters included. The four runtime
+parameters are appended only when the interface omits them. Wire fields are `1..n`
 over INPUT/OUTPUT signals in canonical name order, parameters excluded. The v3
 model id hashes the model name plus each wire signal's name, direction, FMI
 value reference, and type; it becomes the 16-hex ZMQ topic.

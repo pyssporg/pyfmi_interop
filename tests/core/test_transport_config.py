@@ -23,15 +23,6 @@ pytestmark = pytest.mark.component
 def make_sender() -> ModelDefinition:
     signals = (
         Signal("command", 1, DataType.REAL, Direction.INPUT),
-        Signal(
-            "transport", 2, DataType.STRING, Direction.PARAMETER, capacity=16
-        ),
-        Signal(
-            "local_address", 3, DataType.STRING, Direction.PARAMETER, capacity=64
-        ),
-        Signal(
-            "peer_address", 4, DataType.STRING, Direction.PARAMETER, capacity=64
-        ),
     )
     return ModelDefinition(
         name="sender_model",

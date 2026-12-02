@@ -140,6 +140,9 @@ def test_model_description_is_valid_fmi2(tmp_path):
         "label",
         "enable",
         "mode",
+        "transport",
+        "local_address",
+        "peer_address",
         "failure_strategy",
     }
     assert variables["speed"].attrib["causality"] == "output"
@@ -192,7 +195,14 @@ def test_packaged_parameter_block_is_fixed_and_carries_authored_starts(tmp_path)
         for variable in root.findall("./ModelVariables/ScalarVariable")
         if variable.attrib["causality"] == "parameter"
     }
-    assert set(variables) == {"enable", "mode", "failure_strategy"}
+    assert set(variables) == {
+        "enable",
+        "mode",
+        "transport",
+        "local_address",
+        "peer_address",
+        "failure_strategy",
+    }
     for variable in variables.values():
         assert variable.attrib["variability"] == "fixed"
     assert variables["enable"].find("Boolean").attrib["start"] == "true"

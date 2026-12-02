@@ -15,7 +15,7 @@ The integrator choosing a build or deployment value uses this leaf to see every 
 
 ---
 
-Build inputs bake into the artifact; runtime FMI variables are read at init.
+Build inputs bake; runtime FMI variables are read at init.
 
 **Authored interface**
 
@@ -37,18 +37,19 @@ Build inputs bake into the artifact; runtime FMI variables are read at init.
 | `fill` | `last-valid` | `null`/`start`/`error` |
 | CLI / adapter | `--serialization --role --mode --queue --queue-capacity --fill` | adapter: `component serialization role prefix mode` |
 
-**Runtime FMI variables — interop** (strings; `queue_depth` integer; locked)
+**Runtime FMI parameters — interop** (parameter/fixed, locked)
 
-| Variable | Origin | Values |
-|---|---|---|
-| `transport` | authored | `loopback`/`udp`/`tcp`/`unix`/`zmq`; required |
-| `local_address` | authored | bind endpoint |
-| `peer_address` | authored | connect endpoint |
-| `failure_strategy` | synthetic | `best-effort` default; `strict` |
-| `queue_depth` | synthetic | INTEGER; VR `0x40000000`; queue receiver/adapter |
+| Parameter | VR | Type | Variability | Meaning |
+|---|---|---|---|
+| `transport` | declared/next | String | fixed | carrier; `loopback`/`udp`/`tcp`/`unix`/`zmq`; required |
+| `local_address` | declared/next | String | fixed | bind endpoint |
+| `peer_address` | declared/next | String | fixed | connect endpoint |
+| `failure_strategy` | declared/next | String | fixed | `best-effort` default; `strict` |
 
+Reused if declared; otherwise appended after interface signals.
 
+`queue_depth` is a declared-or-appended addon output (`CP-013`).
 
 **Interface membership**
 
-Transport endpoints are authored, not synthesized. `failure_strategy` and `queue_depth` are synthesized by the interop path and omitted by the adapter (`IMP-016`). `queue`, `queue_capacity`, and `fill` are build-time, omitted by the adapter build API (`IMP-020`).
+All five are synthesized only when missing; the adapter omits them (`IMP-016`). Adapter build lacks queue/fill (`IMP-020`).

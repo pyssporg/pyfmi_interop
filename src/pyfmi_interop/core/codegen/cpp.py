@@ -22,6 +22,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..addons import addons_for
 from ..delivery import fill_strategy_enum, queue_strategy_enum
 from ..ir import DataType, Direction, ModelDefinition, Signal, fingerprint, write_model_json
 from ..roles import resolve_role
@@ -181,6 +182,12 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
     members = "\n".join(_initial_declaration(signal) for signal in signals)
     if not members:
         members = "    // This model has no signals.\n"
+    addon_members = ""
+    if addons_for(model):
+        addon_members = (
+            "    bool addon_value_reference(\n"
+            "        const char* name, std::uint32_t* value_reference) const override;\n"
+        )
     parameter_members = ""
     if any(signal.direction is Direction.PARAMETER for signal in signals):
         parameter_members = (
@@ -284,6 +291,7 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
         + "    bool publish(pyfmi_interop::Sample& sample) const override;\n"
         + "    bool consume(const pyfmi_interop::Sample& sample) override;\n"
         + wire_members
+        + addon_members
         + parameter_members
         + "\n"
         + "    // Wire hooks.  A payload backend defines these in its codec source;\n"
@@ -306,6 +314,7 @@ def _render_runtime_hpp(model: ModelDefinition) -> str:
 def _render_runtime_cpp(model: ModelDefinition) -> str:
     signals = ordered_signals(model)
     parameter_definitions = _render_parameter_lookups(signals)
+    addon_definitions = _render_addon_lookup(model)
     wire_definitions = ""
     if _exposes_codec(model):
         role = str(model.role).capitalize()
@@ -463,6 +472,7 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
         + "}\n"
         + "\n"
         + wire_definitions
+        + addon_definitions
         + parameter_definitions
         + 'extern "C" pyfmi_interop::ModelRuntime* pyfmi_interop_create_model() {\n'
         + "    return new GeneratedModelRuntime();\n"
@@ -472,6 +482,36 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
         + "pyfmi_interop::ModelRuntime* model) {\n"
         + "    delete model;\n"
         + "}\n"
+    )
+
+
+def _render_addon_lookup(model: ModelDefinition) -> str:
+    """Return the generated addon value-reference lookup."""
+
+    addons = addons_for(model)
+    if not addons:
+        return ""
+    cases = "\n".join(
+        f'    if (std::strcmp(name, {string_literal(addon.name)}) == 0) {{'
+        "\n"
+        f"        *value_reference = {int(addon.value_reference)}u;"
+        "\n"
+        "        return true;"
+        "\n"
+        "    }"
+        for addon in addons
+    )
+    return (
+        "bool GeneratedModelRuntime::addon_value_reference(\n"
+        "    const char* name, std::uint32_t* value_reference) const {\n"
+        "    if (name == nullptr || value_reference == nullptr) {\n"
+        "        return false;\n"
+        "    }\n"
+        + cases
+        + "\n"
+        "    return false;\n"
+        "}\n"
+        "\n"
     )
 
 
