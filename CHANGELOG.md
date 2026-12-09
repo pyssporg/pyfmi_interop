@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `receiver` shell now copies the decoded FMI inputs back from the runtime
+  after the channel step (`sync_received_inputs`), so `fmi2Get` returns the
+  received value instead of the start value. The receiver runtime exposes those
+  inputs through `read`; `sender`, `adapter`, and `none` are unchanged. Wire
+  identity, direction bytes, `wire.json`, and field numbering are untouched.
+- Generated C headers now declare one struct per port with simple field names:
+  a `<port>.<field>` FMI name maps to the member `<port>.<field>`, and a bare
+  port name maps to the flat port member `<port>.value`. The former single
+  `io` struct held dotted field names (`double command.demand;`), which is not
+  valid C and did not match the shell's `instance->io.command.demand`. FMI
+  variable names, value references, wire ids, and the model identifier are
+  unchanged.
+
 ### Changed
 
+- Aligned to the `pyfmi_interfaces` single-component `Reduction` API:
+  `Reduction(component=..., identity=ExportIdentity(model_name=...))` replaces
+  the plural `components`/`system`/`direct` fields, and `generate_c_runtime`
+  no longer takes `component=`. The bridge, packaging, and codegen call sites
+  follow the new signatures; the generated source stem is now
+  `<package>_<component>` (the model name twice) while the FMI model
+  identifier, shared-library name, and `modelDescription.xml` are unchanged.
 - FMI 2.0 `modelDescription.xml` is now produced through `pyfmi_interfaces`:
   `core/interfaces_bridge.py` projects one interop model onto its single
   component reduction, and `core/packaging.py` renders it lazily. The

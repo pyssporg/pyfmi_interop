@@ -85,8 +85,8 @@ find_package(Threads REQUIRED)
 
 add_library(
     demo_model SHARED
-    demo_model_fmi.cpp
-    demo_model_model.cpp
+    demo_model_demo_model_fmi.cpp
+    demo_model_demo_model_model.cpp
     model_runtime.cpp
     bindings.cpp
 )

@@ -90,14 +90,18 @@ protocol semantics are outside this repository.
 ### Generated model layer
 
 Per model, codegen emits a small C++17 project. The FMI shell comes from
-`pyfmi_interfaces.generate_c_runtime` as `<model>_fmi.cpp`, `<model>_hooks.h`,
-`<model>.h`, `<model>_InterfaceCommon.h`, and the copied `fmi2/` headers.
-Interop emits `model_runtime.hpp`, `model_runtime.cpp`, `model_impl.hpp`,
-`bindings.cpp`, the generated codec (`model_wire.cpp` or the selected
-backend's artifact), `model.json`, and `CMakeLists.txt`, and replaces the
-created-once `<model>_model.cpp` stub with its sync adapter.
+`pyfmi_interfaces.generate_c_runtime` with the generated stem
+`<package>_<component>`: `<stem>_fmi.cpp`, `<stem>_hooks.h`, `<stem>.h`,
+`<package>_InterfaceCommon.h`, and the copied `fmi2/` headers. Interop uses the
+model name as both package and component, so the stem repeats it
+(`<model>_<model>`); the target and shared library stay named after the FMI
+`modelIdentifier` (`<model>`). Interop emits `model_runtime.hpp`,
+`model_runtime.cpp`, `model_impl.hpp`, `bindings.cpp`, the generated codec
+(`model_wire.cpp` or the selected backend's artifact), `model.json`, and
+`CMakeLists.txt`, and replaces the created-once `<stem>_model.cpp` stub with
+its sync adapter.
 
-The generated project builds `<model>_fmi.cpp`, `<model>_model.cpp`,
+The generated project builds `<stem>_fmi.cpp`, `<stem>_model.cpp`,
 `model_runtime.cpp`, `bindings.cpp`, and the codec translation unit. Its
 include path contains the source directory and its `fmi2/` child. It links the
 static runtime archive whole-archive, the transport archive, protobuf when the
@@ -106,7 +110,8 @@ compile `fmi2_cs_api.cpp`. The model contains:
 
 - the shell-owned typed signal members and value-reference accessors;
 - a hook adapter that syncs parameters once, inputs before the channel step,
-  and outputs after it;
+  outputs after it, and the decoded inputs back into the shell after the step
+  for a `receiver`;
 - publish and consume hooks that carry the step frame through `Channel`;
 - the generated `queue_strategy`, `queue_capacity`, and `fill_strategy`;
 - the `user_step` hook, where the model's equations belong;

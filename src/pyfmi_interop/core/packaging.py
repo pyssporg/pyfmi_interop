@@ -233,6 +233,5 @@ def render_model_description(model: ModelDefinition) -> str:
     reduction = reduction_for_model(model)
     return render(
         reduction,
-        reduction.components[0].name,
         include_generation_time=False,
     )

@@ -24,12 +24,12 @@ from pyfmi_interop.ir import (
 EXPECTED_FILES = {
     "CMakeLists.txt",
     "bindings.cpp",
-    "demo_model.h",
     "demo_model.proto",
     "demo_model_InterfaceCommon.h",
-    "demo_model_fmi.cpp",
-    "demo_model_hooks.h",
-    "demo_model_model.cpp",
+    "demo_model_demo_model.h",
+    "demo_model_demo_model_fmi.cpp",
+    "demo_model_demo_model_hooks.h",
+    "demo_model_demo_model_model.cpp",
     "fmi2",
     "model.json",
     "model_impl.hpp",
@@ -72,10 +72,10 @@ def test_generated_tree_uses_the_interfaces_fmi_shell(tmp_path):
     target = generate_model(make_model(), tmp_path / "gen")
 
     for name in (
-        "demo_model_fmi.cpp",
-        "demo_model_model.cpp",
-        "demo_model_hooks.h",
-        "demo_model.h",
+        "demo_model_demo_model_fmi.cpp",
+        "demo_model_demo_model_model.cpp",
+        "demo_model_demo_model_hooks.h",
+        "demo_model_demo_model.h",
         "demo_model_InterfaceCommon.h",
         "model_runtime.cpp",
         "bindings.cpp",
@@ -87,15 +87,61 @@ def test_generated_tree_uses_the_interfaces_fmi_shell(tmp_path):
     ):
         assert (target / name).is_file(), name
 
-    hooks = (target / "demo_model_model.cpp").read_text(encoding="utf-8")
-    shell = (target / "demo_model_fmi.cpp").read_text(encoding="utf-8")
-    assert "demo_model_model_initialize" in hooks
-    assert "demo_model_context(instance)" in hooks
+    hooks = (
+        target / "demo_model_demo_model_model.cpp"
+    ).read_text(encoding="utf-8")
+    shell = (
+        target / "demo_model_demo_model_fmi.cpp"
+    ).read_text(encoding="utf-8")
+    assert "demo_model_demo_model_model_initialize" in hooks
+    assert "demo_model_demo_model_context(instance)" in hooks
     assert "state->channel->step(" in hooks
-    assert "demo_model_model_do_step" in shell
+    assert "demo_model_demo_model_model_do_step" in shell
     for source in sorted(target.glob("*.cpp")):
         text = source.read_text(encoding="utf-8")
         assert "fmi2_cs_api.cpp" not in text, source.name
+
+
+def test_receiver_shell_reads_decoded_inputs_after_the_step(tmp_path):
+    receiver = generate_model(
+        make_model(), tmp_path / "receiver", BuildConfig(role="receiver")
+    )
+    hooks = (receiver / "demo_model_demo_model_model.cpp").read_text(
+        encoding="utf-8"
+    )
+
+    assert "fmi2Status sync_received_inputs(" in hooks
+    assert "instance->setpoint.value = value.real_value;" in hooks
+    step = hooks.index("state->channel->step(")
+    received = hooks.index("sync_received_inputs(instance, *state->runtime)")
+    assert received > step
+
+    # The receiver runtime must expose the decoded input through read().
+    received_body = hooks[hooks.index("fmi2Status sync_received_inputs("):]
+    marker = "runtime.read("
+    start = received_body.index(marker) + len(marker)
+    value_reference = received_body[start:received_body.index("u", start)]
+
+    def read_block(path: Path) -> str:
+        text = path.read_text(encoding="utf-8")
+        start = text.index("bool GeneratedModelRuntime::read(")
+        end = text.index("bool GeneratedModelRuntime::write(", start)
+        return text[start:end]
+
+    assert f"case {value_reference}u:" in read_block(
+        receiver / "model_runtime.cpp"
+    )
+
+    sender = generate_model(
+        make_model(), tmp_path / "sender", BuildConfig(role="sender")
+    )
+    sender_hooks = (sender / "demo_model_demo_model_model.cpp").read_text(
+        encoding="utf-8"
+    )
+    assert "sync_received_inputs" not in sender_hooks
+    assert f"case {value_reference}u:" not in read_block(
+        sender / "model_runtime.cpp"
+    )
 
 
 def test_generate_is_byte_deterministic(tmp_path):
@@ -374,8 +420,8 @@ def test_cmake_exposes_runtime_and_wire_cache_vars(tmp_path):
     assert "PYFMI_INTEROP_RUNTIME_LIBRARY" in cmake
     assert "PYFMI_INTEROP_CMAKE_DIR" in cmake
     assert "PYFMI_INTEROP_SOURCE_DIR" not in cmake
-    assert "demo_model_fmi.cpp" in cmake
-    assert "demo_model_model.cpp" in cmake
+    assert "demo_model_demo_model_fmi.cpp" in cmake
+    assert "demo_model_demo_model_model.cpp" in cmake
     assert "model_runtime.cpp" in cmake
     assert "bindings.cpp" in cmake
     assert "fmi2_cs_api.cpp" not in cmake

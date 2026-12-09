@@ -46,7 +46,9 @@ def reduction_for_model(model: ModelDefinition) -> Reduction:
 
     variables: list[Variable] = []
     parameters: list[Field] = []
-    port_fields: list[Field] = []
+    port_order: list[str] = []
+    port_fields: dict[str, list[Field]] = {}
+    port_kinds: dict[str, set[str]] = {}
     members: dict[str, str] = {}
     initial_unknowns: list[int] = []
     position = 0
@@ -63,9 +65,20 @@ def reduction_for_model(model: ModelDefinition) -> Reduction:
                 Field(name=signal.name, type_name=type_name, array=None, base_index=0)
             )
         else:
-            member = f"io.{signal.name}"
-            port_fields.append(
-                Field(name=signal.name, type_name=type_name, array=None, base_index=0)
+            port_name, field_name = _port_and_field(signal.name)
+            member = f"{port_name}.{field_name}"
+            _add_field(
+                port_order,
+                port_fields,
+                port_kinds,
+                port_name,
+                Field(
+                    name=field_name,
+                    type_name=type_name,
+                    array=None,
+                    base_index=0,
+                ),
+                signal.direction.value,
             )
         _claim_member(members, member, signal.name)
         variables.append(
@@ -91,9 +104,15 @@ def reduction_for_model(model: ModelDefinition) -> Reduction:
             continue
         position += 1
         type_name = _type_name(addon.data_type)
-        member = f"io.{addon.name}"
-        port_fields.append(
-            Field(name=addon.name, type_name=type_name, array=None, base_index=0)
+        port_name, field_name = _port_and_field(addon.name)
+        member = f"{port_name}.{field_name}"
+        _add_field(
+            port_order,
+            port_fields,
+            port_kinds,
+            port_name,
+            Field(name=field_name, type_name=type_name, array=None, base_index=0),
+            "output",
         )
         _claim_member(members, member, addon.name)
         variables.append(
@@ -113,20 +132,19 @@ def reduction_for_model(model: ModelDefinition) -> Reduction:
         )
         initial_unknowns.append(position)
 
-    ports = (
-        (
-            PortGroup(
-                name="io",
-                definition="Io",
-                direction=None,
-                causality="output",
-                fields=tuple(port_fields),
-                doc=None,
-                attributes=(),
+    ports = tuple(
+        PortGroup(
+            name=port_name,
+            definition=port_name,
+            direction=_port_direction(port_kinds[port_name]),
+            causality=(
+                "output" if "output" in port_kinds[port_name] else "input"
             ),
+            fields=tuple(port_fields[port_name]),
+            doc=None,
+            attributes=(),
         )
-        if port_fields
-        else ()
+        for port_name in port_order
     )
     component = Component(
         name=model.name,
@@ -137,14 +155,14 @@ def reduction_for_model(model: ModelDefinition) -> Reduction:
         capabilities=CAPABILITIES,
         initial_unknowns=tuple(initial_unknowns),
     )
-    identity = ExportIdentity(system="", direct=True, guid=model.guid)
+    identity = ExportIdentity(model_name=model.name, guid=model.guid)
     experiment = (
         Experiment(start_time=0, step_size=model.step_size_s)
         if model.realtime
         else None
     )
     return Reduction(
-        components=(component,),
+        component=component,
         identity=identity,
         package=model.name,
         experiment=experiment,
@@ -155,19 +173,16 @@ def reduction_for_model(model: ModelDefinition) -> Reduction:
 def instance_member(signal: Signal) -> str:
     """Return the C++ member path for ``signal`` in the generated shell.
 
-    A parameter is stored directly on the instance; every input and output is
-    stored in the generated ``io`` port.  The spelling is the same one the
-    ``pyfmi_interfaces`` headers use, including keyword escaping.
+    A parameter is stored directly on the instance.  A non-parameter signal
+    lives in its port struct: ``port.field`` for a structured port, or the
+    flat port ``name.value`` when the FMI name has no dot.  The spelling is the
+    same one the ``pyfmi_interfaces`` headers declare, including keyword
+    escaping.
     """
 
     from pyfmi_interfaces.c.headers import member_expression
 
-    member = (
-        signal.name
-        if signal.direction is Direction.PARAMETER
-        else f"io.{signal.name}"
-    )
-    return member_expression(member)
+    return member_expression(_signal_member(signal))
 
 
 def addon_member(name: str) -> str:
@@ -175,7 +190,59 @@ def addon_member(name: str) -> str:
 
     from pyfmi_interfaces.c.headers import member_expression
 
-    return member_expression(f"io.{name}")
+    port_name, field_name = _port_and_field(name)
+    return member_expression(f"{port_name}.{field_name}")
+
+
+def _port_and_field(name: str) -> tuple[str, str]:
+    """Split an FMI name into its port instance and simple C field name.
+
+    A structured signal is named ``port.field``; a flat signal is named after
+    its port alone and keeps the one ``value`` member the interface headers
+    declare for it.
+    """
+
+    port_name, dot, field_name = name.partition(".")
+    if dot:
+        return port_name, field_name
+    return name, "value"
+
+
+def _signal_member(signal: Signal) -> str:
+    """Return the declared member path for one parameter or port signal."""
+
+    if signal.direction is Direction.PARAMETER:
+        return signal.name
+    port_name, field_name = _port_and_field(signal.name)
+    return f"{port_name}.{field_name}"
+
+
+def _add_field(
+    port_order: list[str],
+    port_fields: dict[str, list[Field]],
+    port_kinds: dict[str, set[str]],
+    port_name: str,
+    field: Field,
+    kind: str,
+) -> None:
+    """Append ``field`` to the port's declaration, preserving first-use order."""
+
+    if port_name not in port_fields:
+        port_order.append(port_name)
+        port_fields[port_name] = []
+        port_kinds[port_name] = set()
+    port_fields[port_name].append(field)
+    port_kinds[port_name].add(kind)
+
+
+def _port_direction(kinds: set[str]) -> str | None:
+    """Return the port direction when every member agrees, else ``None``."""
+
+    if kinds == {"input"}:
+        return "in"
+    if kinds == {"output"}:
+        return "out"
+    return None
 
 
 def _claim_member(members: dict[str, str], member: str, name: str) -> None:

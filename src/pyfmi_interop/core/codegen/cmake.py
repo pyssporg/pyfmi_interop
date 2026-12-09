@@ -17,14 +17,25 @@ from ..serialization import get as get_serialization
 __all__ = ["render_cmake"]
 
 
-def render_cmake(model: ModelDefinition, serialization: str = "protobuf") -> str:
+def render_cmake(
+    model: ModelDefinition,
+    serialization: str = "protobuf",
+    *,
+    stem: str | None = None,
+) -> str:
     """Return a deterministic ``CMakeLists.txt`` for ``model``.
+
+    ``stem`` is the generated source stem; it defaults to the FMI model name.
+    It differs when the component name and its package prefix form a longer
+    ``<package>_<component>`` stem; the target and ``OUTPUT_NAME`` stay the FMI
+    model identifier so the shared library matches ``modelIdentifier``.
 
     The built-in backends keep their historical text byte for byte.  Any other
     registered backend contributes the CMake additions it declares: proto
     sources, proto import roots, include directories, and link libraries.
     """
 
+    source_stem = stem or model.name
     role = model.role or derive_role(model)
     backend = get_serialization(serialization)
     proto_sources = tuple(backend.cmake_proto_sources(model))
@@ -199,8 +210,8 @@ find_package(Threads REQUIRED)
 
 add_library(
     {model.name} SHARED
-    {model.name}_fmi.cpp
-    {model.name}_model.cpp
+    {source_stem}_fmi.cpp
+    {source_stem}_model.cpp
     model_runtime.cpp
     bindings.cpp
 )

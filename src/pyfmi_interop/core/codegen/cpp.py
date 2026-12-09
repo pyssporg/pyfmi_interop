@@ -96,13 +96,24 @@ def generate_model(
     target = Path(out_dir)
     target.mkdir(parents=True, exist_ok=True)
 
+    # The component name is the FMI model identifier; the package is the stem
+    # prefix. pyfmi_interfaces builds the generated stem as
+    # ``<package>_<component>`` and no longer collapses a shared name.
+    from pyfmi_interfaces.c.headers import header_stem
+    from pyfmi_interfaces.c.runtime import model_source_name
+
+    from ..interfaces_bridge import reduction_for_model
+
+    reduction = reduction_for_model(effective)
+    stem = header_stem(effective.name, reduction.component.name)
+
     _write(target / "model_runtime.hpp", _render_runtime_hpp(effective))
     _write(target / "model_runtime.cpp", _render_runtime_cpp(effective))
     _write(target / "model_impl.hpp", _render_model_impl(effective))
     _write(target / "bindings.cpp", _render_bindings(effective))
     _write(
         target / "CMakeLists.txt",
-        _CMAKELISTS_PREFIX + render_cmake(effective, backend.name),
+        _CMAKELISTS_PREFIX + render_cmake(effective, backend.name, stem=stem),
     )
     write_model_json(effective, target / "model.json")
     backend.emit_schema(effective, target)
@@ -114,17 +125,14 @@ def generate_model(
     # replaces the created-once stub with the sync adapter.
     from pyfmi_interfaces import generate_c_runtime
 
-    from ..interfaces_bridge import reduction_for_model
-
     generate_c_runtime(
-        reduction_for_model(effective),
+        reduction,
         target,
-        component=effective.name,
         prefix=effective.name,
     )
     _write(
-        target / f"{effective.name}_model.cpp",
-        _render_shell_hooks(effective),
+        target / model_source_name(stem),
+        _render_shell_hooks(effective, stem),
     )
     return target
 
@@ -414,8 +422,14 @@ def _render_runtime_cpp(model: ModelDefinition) -> str:
     reset_lines = "\n".join(_reset_statement(signal) for signal in signals)
     if not reset_lines:
         reset_lines = "    (void)0;"
+    # A receiver copies decoded FMI inputs back into the shell after the step,
+    # so its generated runtime must expose them through ``read``.  Sender,
+    # adapter, and none keep the output/parameter-only read set.
     read_cases = "\n".join(
-        _read_case(signal) for signal in signals if signal.direction.readable
+        _read_case(signal)
+        for signal in signals
+        if signal.direction.readable
+        or (model.role == "receiver" and signal.direction is Direction.INPUT)
     )
     write_cases = "\n".join(
         _write_case(signal) for signal in signals if signal.direction.writable
@@ -783,19 +797,20 @@ def _sync_read(signal: Signal, expression: str) -> str:
     )
 
 
-def _render_shell_hooks(model: ModelDefinition) -> str:
+def _render_shell_hooks(model: ModelDefinition, stem: str) -> str:
     """Return the generated pyfmi_interfaces hook translation unit.
 
     The shell owns the typed ``Instance`` and the FMI entry points; interop's
     generated ``ModelRuntime`` owns the wire codec and ``Channel`` owns the
     transports.  This adapter only moves values across the seam: parameters
     once at initialization, inputs before the channel step, outputs after it,
-    and the addon diagnostic from the channel itself.
+    and the addon diagnostic from the channel itself.  A ``receiver`` also
+    copies the decoded FMI inputs back into the shell after the step, because
+    the received frame is applied to the runtime, not to the shell members.
     """
 
     from ..interfaces_bridge import addon_member, instance_member
 
-    stem = model.name
     signals = ordered_signals(model)
     parameters = [
         signal for signal in signals if signal.direction is Direction.PARAMETER
@@ -816,6 +831,32 @@ def _render_shell_hooks(model: ModelDefinition) -> str:
         _sync_read(signal, f"instance->{instance_member(signal)}")
         for signal in outputs
     ] or ["    (void)instance;", "    (void)runtime;"]
+    received_input_lines = [
+        _sync_read(signal, f"instance->{instance_member(signal)}")
+        for signal in inputs
+    ] or ["    (void)instance;", "    (void)runtime;"]
+    receiver = model.role == "receiver"
+    received_sync = (
+        [
+            "",
+            f"fmi2Status sync_received_inputs({stem}_Instance* instance, "
+            "ModelRuntime& runtime) {",
+            *received_input_lines,
+            "    return fmi2OK;",
+            "}",
+        ]
+        if receiver
+        else []
+    )
+    received_call = (
+        [
+            "    if (sync_received_inputs(instance, *state->runtime) != fmi2OK) {",
+            "        return fmi2Error;",
+            "    }",
+        ]
+        if receiver
+        else []
+    )
     addon_lines = [
         f"    instance->{addon_member(addon.name)} = "
         "static_cast<int>(channel.queue_depth());"
@@ -824,7 +865,7 @@ def _render_shell_hooks(model: ModelDefinition) -> str:
 
     lines = [
         _HEADER.rstrip("\n"),
-        f"// Model: {stem}",
+        f"// Model: {model.name}",
         "//",
         "// Sync adapter between the pyfmi_interfaces FMI shell and interop's",
         "// ModelRuntime. The shell owns the typed members and the FMI entry",
@@ -853,7 +894,7 @@ def _render_shell_hooks(model: ModelDefinition) -> str:
         "",
         f"const char* model_instance_name(const {stem}_RuntimeContext* context) {{",
         "    return context->instance_name != nullptr ? context->instance_name",
-        f'                                             : "{stem}";',
+        f'                                             : "{model.name}";',
         "}",
         "",
         f"fmi2Status sync_parameters({stem}_Instance* instance, "
@@ -873,6 +914,7 @@ def _render_shell_hooks(model: ModelDefinition) -> str:
         *output_lines,
         "    return fmi2OK;",
         "}",
+        *received_sync,
         "",
         f"void write_addons({stem}_Instance* instance, const Channel& channel) {{",
         *addon_lines,
@@ -950,6 +992,7 @@ def _render_shell_hooks(model: ModelDefinition) -> str:
         "    if (sync_outputs(instance, *state->runtime) != fmi2OK) {",
         "        return fmi2Error;",
         "    }",
+        *received_call,
         "    write_addons(instance, *state->channel);",
         "    return fmi2OK;",
         "}",
