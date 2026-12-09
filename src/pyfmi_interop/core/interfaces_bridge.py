@@ -286,14 +286,6 @@ def _initial(signal: Signal) -> str:
 
 def _start_value(signal: Signal) -> str | None:
     value = signal.initial
-    if value is None:
-        value = _default_start(signal)
+    if value is None and signal.direction is not Direction.OUTPUT:
+        value = default_start(_type_name(signal.data_type))
     return format_start(_type_name(signal.data_type), value)
-
-
-def _default_start(signal: Signal) -> object | None:
-    """Return the FMI-required start for a writable signal without one."""
-
-    if signal.direction is Direction.OUTPUT:
-        return None
-    return default_start(_type_name(signal.data_type))
