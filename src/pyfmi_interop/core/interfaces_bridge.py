@@ -17,6 +17,8 @@ from pyfmi_interfaces.core import (
     PortGroup,
     Reduction,
     Variable,
+    default_start,
+    format_start,
 )
 
 from .addons import addons_for
@@ -286,15 +288,7 @@ def _start_value(signal: Signal) -> str | None:
     value = signal.initial
     if value is None:
         value = _default_start(signal)
-    if value is None:
-        return None
-    if signal.data_type is DataType.REAL:
-        return _format_real(float(value))
-    if signal.data_type is DataType.INTEGER:
-        return str(int(value))
-    if signal.data_type is DataType.BOOLEAN:
-        return "true" if value else "false"
-    return str(value)
+    return format_start(_type_name(signal.data_type), value)
 
 
 def _default_start(signal: Signal) -> object | None:
@@ -302,16 +296,4 @@ def _default_start(signal: Signal) -> object | None:
 
     if signal.direction is Direction.OUTPUT:
         return None
-    return {
-        DataType.REAL: 0.0,
-        DataType.INTEGER: 0,
-        DataType.BOOLEAN: False,
-        DataType.STRING: "",
-    }[signal.data_type]
-
-
-def _format_real(value: float) -> str:
-    number = float(value)
-    if number != number or number in (float("inf"), float("-inf")):
-        raise ValueError(f"non-finite floating point value: {number!r}")
-    return repr(number)
+    return default_start(_type_name(signal.data_type))
