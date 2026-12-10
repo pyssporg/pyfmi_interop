@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.0] - 2026-12-10
 
 ### Fixed
 
@@ -51,8 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ZMQ is single-frame PUB/SUB: the SUB filter is the leading 8-byte model id,
   `local_address` binds and `peer_address` connects, and the adapter uses both.
   There is no multipart topic frame, XSUB/XPUB, or monitor path.
-- Queue, fill, failure strategy, and the `queue_depth` addon are implemented in
+-   Queue, fill, failure strategy, and the `queue_depth` addon are implemented in
   the single FMI facade for sender, receiver, and adapter.
+- Pinned `pyfmi-interfaces` to its v0.7.0 release wheel; the tests and wheels
+  workflows install the same URL.
 
 ### Removed
 

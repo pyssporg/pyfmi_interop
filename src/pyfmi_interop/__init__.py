@@ -39,7 +39,7 @@ from .packaging import package_fmu
 from .roles import derive_role, resolve_role
 from .schema import build_schema, schema_entries, write_schema
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 _LAZY_MODULES = {
     "timing": ".timing",
