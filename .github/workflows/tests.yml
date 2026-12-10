@@ -23,7 +23,7 @@ jobs:
       - name: Native toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libzmq3-dev
+          sudo apt-get install -y cmake ninja-build libzmq3-dev libprotobuf-dev protobuf-compiler
 
       - name: Install pyfmi-interfaces headers
         # The FMI 2.0 headers come from this dependency; the CMake configure

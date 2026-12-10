@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The published wheel's native runtime was built without ZeroMQ or protobuf:
+  the `wheels` workflow only installed `cmake` and `ninja-build`, so the
+  shipped `libpyfmi_interop_runtime.a` carried no zmq transport and no
+  protobuf wire codec, and `raw` wire mode silently dropped the codec TU that
+  defines `encode_wire_payload`/`decode_wire_payload`. Both workflows now
+  install `libzmq3-dev`, `libprotobuf-dev`, and `protobuf-compiler`.
 - A `receiver` shell now copies the decoded FMI inputs back from the runtime
   after the channel step (`sync_received_inputs`), so `fmi2Get` returns the
   received value instead of the start value. The receiver runtime exposes those
